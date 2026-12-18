@@ -1,212 +1,114 @@
-# multithread-download — developer README
+# MTD 多线程下载器
 
-**Dev-facing only — this file is not installed with the skill.** The installed,
-agent-facing operating manual is [SKILL.md](SKILL.md); the frozen CLI/JSON/behavior
-specification is [CONTRACT.md](CONTRACT.md) (also not installed).
+一个独立的 Windows 桌面下载器，也是一套给脚本和 AI 助手使用的 Rust 下载引擎与 CLI。它把多线程 Range 下载、可验证的断点续传、慢段拆分、任务队列和全局限速放进同一个程序。不需要 Python，不需要在浏览器里打开，也不需要本地服务器。
 
-Cross-platform stdlib-only Python downloader that probes HTTP(S) servers, splits files
-into parallel Range segments, checkpoints per-segment resume state, verifies size and
-SHA-256, and atomically installs the finished file. Version 1.2.0 adds an adaptive
-throughput-based scheduler (`--adaptive`), a process-wide bandwidth limiter
-(`--limit-rate`), and a sequential batch queue (multiple URLs and/or `--urls-file`,
-`--fail-fast`).
+> v2.0 由 Rust 核心重写。旧版 Python 脚本和 Tkinter 窗口仍保留在 Git 标签 `v1.2.0-python` 中，便于对照与回滚。
 
-## Why stdlib-only Python
+## 为什么用起来不一样
 
-* **Zero-install portability.** The skill must work on any machine that has Python 3.8+ on
-  `PATH`: no `pip install`, no virtualenv, no build step, no network access needed just to
-  install the tool. `python -S -c "import ..."`-style checks already prove the point.
-* **No dependency drift or supply chain.** The machine may be offline, behind a proxy, or
-  have a broken package index. `urllib`/`http.client`, `threading`, `hashlib`, `json`,
-  `argparse`, `ssl`, `os` are enough for everything the contract requires.
-* **Behavior is explicit and auditable.** Probe, retry policy, range validation, state
-  format, and atomic finalize are all in one readable file rather than hidden inside a
-  library, which is what the verification task and future maintenance depend on.
-* **Deterministic on Windows.** No compiled extras; UTF-8 handling and signals are handled
-  by our own code, so cp936 consoles and `terminate()` behave predictably.
+- **打开就是下载器**：开始菜单或桌面图标打开独立窗口。生产版本把前端资源嵌入应用，使用系统 WebView2 显示界面；不启动浏览器，不监听端口，关闭窗口可留在托盘继续下载。
+- **粘贴即可开始**：一次粘贴多个链接，默认保存到系统“下载”文件夹。分隔线以下的任务列表是主界面，高级连接、限速、校验和与请求头按需展开。
+- **一个文件暂停，不影响其他任务**：等待、下载、校验、暂停、失败和完成都有独立状态与下一步操作；失败只影响自己。
+- **可靠的续传**：状态由引擎写入和读取，不用界面去猜另一个进程的 `.part.json`。远端文件改变、状态损坏或无法确认身份时不会把两个版本拼在一起。
+- **真正常用**：每个任务可单独设连接数与限速，队列有并发上限，全局限速在所有任务间共享；无 Range 的服务器自动退回单流；429/503 会退避重试。
+- **结果可相信**：写入有界分块、检查点原子更新、完成前核验长度和 SHA-256，通过后才知道完成；最终文件只会被显式覆盖。
+- **同一引擎给人和助手用**：桌面、`mtd` CLI 与 DSH 技能共享 `mtd-core`。CLI 退出码和 JSON 结果适合自动化，不需要解析进度条。
 
-## Project layout
+## 安装
+
+构建产物位于 `src-tauri/target/release/bundle/nsis/`，运行其中的 `MTD 多线程下载器_2.0.0_x64-setup.exe`，按当前用户安装后从开始菜单启动。也可以直接运行：
+
+```powershell
+.\src-tauri\target\release\mtd-desktop.exe
+```
+
+系统需要 WebView2 Runtime（Windows 11 自带；Windows 10 若缺失，Tauri 安装程序会引导安装）。应用不包含浏览器、Node 或 Python 运行时。
+
+DSH 技能安装在 `C:\Users\lzy\.dsh\skills\multithread-download`，入口见该目录下的 `SKILL.md`。技能运行时使用 `bin\mtd.exe`，不再调用 `scripts\download.py`。
+
+## 桌面界面
+
+| 位置 | 作用 |
+|---|---|
+| 顶栏 | 状态筛选、搜索、新建下载、设置；显示当前速度与活跃任务数 |
+| 任务卡片 | 进度、已下载/总大小、速度、剩余时间或当前阶段；暂停/继续/重试/打开等上下文操作 |
+| 新建下载 | 多行链接、保存目录、默认连接策略；高级区提供连接数、自适应、该任务限速、冲突策略、SHA-256、请求头 |
+| 底栏 | 全局速度上限、同时下载任务数入口、打开下载目录、通知与托盘设置 |
+| 设置 | 默认保存目录、默认连接数、自适应、并发、全局限速、默认冲突策略、关闭行为、下载完成通知、启动恢复未完成任务 |
+
+- `Ctrl+N` 新建下载，`Ctrl+F` 搜索，`Ctrl+Enter` 提交新建对话框，`Esc` 关闭对话框。
+- **暂停**保留可续传数据；**继续**会用当前网络重新建立请求。**重试**只重试失败任务。
+- **移除**默认只移除列表记录，已完成文件不会删除。勾选“同时删除未完成文件”时仅清理 `.part`、`.part.json` 等下载中间文件，不清理最终文件。
+- 关闭窗口默认进入托盘，托盘菜单有显示主窗口与退出。彻底退出时未完成任务的状态保留，下次启动可按设置继续。
+- 成功策略中的“跳过”不会改动已有文件；默认冲突策略是自动重命名，绝不无提示覆盖最终文件。
+
+## 命令行
+
+构建 CLI：
+
+```powershell
+cargo build --release -p mtd-cli
+$mtd = '.\target\release\mtd.exe'
+& $mtd --help
+```
+
+常用示例：
+
+```powershell
+# 一个文件；-d 是目录，-o 可以是路径/文件名
+& $mtd 'https://example.com/model.bin' -d 'D:\Downloads' -n 16 --adaptive --limit-rate 20M --json
+
+# 批量；失败不挡其他任务，最多同时 3 个
+& $mtd --urls-file urls.txt -d 'D:\Downloads' --jobs 3 --jobs 3 --fail-fast:$false --json
+
+# 校验、重名处理、请求头
+& $mtd $url -o 'D:\Downloads\report.pdf' --sha256 $sha --conflict rename -H 'Authorization: Bearer ...'
+```
+
+`--limit-rate` 支持 `500K`、`2M`、`1G` 等写法，0 表示不限；`-n` 范围 1–32；`--retries` 为每个分段的网络重试次数。完整参数、JSON 字段与退出码见 [CONTRACT.md](CONTRACT.md)。
+
+关键退出码：`0` 成功或按策略跳过，`2` 参数/URL，`3` 传输或磁盘，`4` 校验失败，`5` 目标已存在，`6` 同一目标已有写入者，`130` 被 Ctrl+C 或暂停打断。`--json` 始终在标准输出给出一份可解析的结果；日志和错误提示去标准错误。
+
+被打断后，使用同一 URL 与同一目标位置重新执行即可续传。**不要手工删除 `.part` 或 `.part.json`**；`--clean` 用于确认没有写入者后清除某个目标的中间状态（会重新下载，不是续传）。
+
+## 完整性、隐私与边界
+
+- 只有 HTTP(S) 直链文件。网页视频、HLS/DASH、BitTorrent、FTP 不在范围内；不会绕过登录墙、DRM 或站点下载限制。
+- 下载中禁用透明内容解码，避免压缩传输改变字节偏移；每个 Range 响应都检查 `Content-Range` 和总长，并核对 ETag/Last-Modified。
+- 无强验证器、断点不自洽或远端内容已改变时，不会盲目拼接：能安全重新规划就重下，否则给出清楚的错误。所有下载都计算 SHA-256（除非显式 `--no-hash`），预期值不符时不会发布为最终文件。
+- 同一目标同时只有一个引擎写入者，使用操作系统文件锁句柄，不单凭 PID 文件判断。CLI 与桌面同时操作同一目标时后者会得到明确占用提示。
+- 携带授权/令牌的请求头默认不写入磁盘；桌面任务可通过“记住此任务的授权”选择保存到系统凭据库。日志、JSON 与错误信息不会回显这些值。
+- 遵循源站许可与访问规则；能发 HTTP 请求不等于被允许批量下载。
+
+## 结构
 
 ```text
-多线程下载/
-  SKILL.md                    # installed: agent operating manual (frontmatter + instructions)
-  references/
-    troubleshooting.md        # installed: state anatomy, recovery, HTTP/TLS/disk/path guidance
-  scripts/
-    download.py               # installed: the entire downloader, stdlib only
-  tests/                      # dev only
-    test_server.py            # deterministic ThreadingHTTPServer fixture endpoints
-    test_downloader.py        # stdlib unittest suite (CLI subprocess, no real network)
-    e2e_real.py               # opt-in real-network E2E checks
-    run.py                    # unittest discovery entry point
-  README.md                   # dev only (this file)
-  CONTRACT.md                 # dev only, frozen contract / single source of truth
+crates/mtd-core/       Rust 下载引擎（HTTP 探测、分段传输、状态、校验、限速、清理）
+crates/mtd-cli/        mtd 命令行与批处理
+src-tauri/             独立桌面应用的后端：队列、SQLite、设置、托盘、IPC
+desktop/               React + TypeScript 界面（构建后嵌入应用）
+docs/DESIGN.md         产品、状态机、数据流与完成标准
+SKILL.md               DSH 技能入口
+CONTRACT.md             CLI 契约
+references/            迁移、故障排查
 ```
 
-Order of authority: `CONTRACT.md` → `scripts/download.py` → `tests/` → `SKILL.md` /
-`references/`. Documented flags, exit codes, JSON fields, and artifacts must match the
-contract exactly; never invent options or output fields in the docs.
+数据保存在当前用户的应用数据目录（Windows 下位于 `%LOCALAPPDATA%\local.mtd.downloader` 或相邻的漫游配置目录，具体由 Tauri/系统目录 API 决定）；下载文件本身只写入你选择的保存目录。数据库使用 SQLite，任务配置不保存明文授权头。
 
-## Local test suite
-
-Deterministic, no external network, local `ThreadingHTTPServer` on `127.0.0.1:0`:
+## 开发与验证
 
 ```powershell
-cd "D:\Progect\插件开发\多线程下载"
-python tests/run.py
+cargo test --workspace
+cargo check --workspace
+npm run build        # TypeScript 检查与前端生产构建
+
+# 独立安装包（需要 Tauri CLI 与 NSIS）
+cargo install tauri-cli --version '^2' --locked
+cargo tauri build
 ```
 
-Expected: all tests pass in a few minutes (the suite is hermetic; no external network).
-Tests spawn `download.py` via `sys.executable` with
-`--progress never --quiet --json` where determinism matters, and run in unique temp
-directories.
+前端开发服务器 `npm run dev` 只用于开发；最终用户从不访问它。更多细节与设计取舍见 [docs/DESIGN.md](docs/DESIGN.md)。
 
-## Real-network E2E (opt-in)
+## 许可
 
-Exercises real Range servers (OVH, Cloudflare, GitHub raw) that the local fixture cannot
-fully reproduce. Requires internet; not part of `python tests/run.py`:
-
-```powershell
-cd "D:\Progect\插件开发\多线程下载"
-python tests/e2e_real.py
-```
-
-## Install / update
-
-Installed skill target: `C:\Users\lzy\.dsh\skills\multithread-download`.
-
-Only `SKILL.md`, `scripts/`, and `references/` are installed. `tests/`, `README.md`,
-`CONTRACT.md`, and `__pycache__` stay in the dev tree.
-
-Exact install (PowerShell, full replacement):
-
-```powershell
-$src = "D:\Progect\插件开发\多线程下载"
-$dst = "C:\Users\lzy\.dsh\skills\multithread-download"
-
-if (Test-Path $dst) { Remove-Item -Recurse -Force $dst }
-New-Item -ItemType Directory -Force -Path "$dst\scripts", "$dst\references" | Out-Null
-Copy-Item -Force "$src\SKILL.md" "$dst\SKILL.md"
-Copy-Item -Force "$src\scripts\*" "$dst\scripts\"
-Copy-Item -Force "$src\references\*" "$dst\references\"
-```
-
-Verify the installed copy:
-
-```powershell
-$DL = Join-Path $dst "scripts\download.py"
-python -S $DL --version
-python -S $DL --help
-Test-Path "$dst\tests"        # must print False
-Test-Path "$dst\CONTRACT.md"  # must print False
-
-# Catalog discovery check (same parser/validation as the skill provider):
-node C:\Users\lzy\.dsh\skill-tools\verify-catalog.js
-```
-
-The catalog check should report no provider warnings and list
-`multithread-download` among the valid skills. The verifier's built-in expected list may
-not name a brand-new skill; the "other valid skills in root" line is sufficient evidence
-that it loads.
-
-### Reinstall / update flow
-
-1. Edit files under `D:\Progect\插件开发\多线程下载` only.
-2. Run `python tests/run.py`; run `python tests/e2e_real.py` when network/probe/resume
-   behavior changed.
-3. Re-run the exact install block above (it deletes and recopies the installed tree, so
-   stale files from older versions cannot survive).
-4. Re-run the verification commands (`--version`, `--help`, `Test-Path` checks, catalog).
-5. Smoke-test the installed copy, not the dev copy:
-   `python -S "$dst\scripts\download.py" "<url>" -d "$env:TEMP\mtd-smoke" --json`, then
-   `--clean`. Confirm a second run reports `already_exists` (exit 0).
-
-## Design notes
-
-* **Probe.** HEAD first, then `GET Range: bytes=0-0`. Range support requires a real `206`
-  with a parseable `Content-Range`; a missing `Accept-Ranges` header must *not* disable
-  ranges (some CDNs omit it but answer 206). `200`, unknown length, or chunked ⇒ single
-  stream. Probe bodies are closed after the first byte. Up to 10 redirects are followed and
-  the final URL is recorded; 429/5xx probes retry up to 3 attempts with backoff and
-  `Retry-After`.
-* **Plan.** `effective = min(n, max(1, total // min_chunk_size))`; the effective value is
-  stored/reported as `connections` and is the active cap (with `--adaptive`, congestion
-  backoff can lower it further at runtime without rewriting the state). Segments are
-  half-open; `--min-chunk-size` (now "smallest initial segment") clamps how many segments a
-  small file is planned into. A fresh `--adaptive` download starts with
-  `max(1, effective // 2)` segments instead. Free disk space is checked when the total is
-  known. Filename: `Content-Disposition` (RFC 5987 and quoted forms), else final-URL
-  basename, else `download`; only the basename is used, Windows invalid characters and
-  reserved names are handled, trailing dots/spaces stripped, capped at 150 chars.
-  Destination directories are created only when a real transfer starts.
-* **Transfer.** Multi mode preallocates `.part`; each worker writes through its own
-  unbuffered handle at absolute offsets. `done` advances only after the OS write returns,
-  so a killed process can never claim bytes it did not write. Retries network errors, 408,
-  429, and 5xx with exponential backoff + jitter and `Retry-After`; never retries
-  401/403/404/410. With `--adaptive`, each retryable failure is also reported to the
-  manager, which applies congestion backoff. State is checkpointed atomically about twice a
-  second; the progress reporter doubles as the lock heartbeat.
-* **Adaptive scheduler (`--adaptive`).** `-n` is the active-concurrency cap: a fresh
-  download starts with `max(1, effective // 2)` segments and no more than the cap run at
-  once. The manager samples per-segment throughput from 0.2 s snapshots and asks the
-  **slowest active** segment (fallback: largest remaining range) to split at its next
-  64 KiB block boundary; the owning worker keeps the first half of its remaining range
-  (`split = position + remaining // 2`) and a new worker takes the second half. When the
-  estimated remaining time drops below 3 s it bursts several splits at once (fast ramp).
-  Late-phase rebalancing means finished workers free slots that split lagging segments or
-  start waiting ones, so persisted segments can exceed `-n` — bounded by
-  `min(4096, max(16, 8 × n))` — while concurrent workers never exceed the (possibly
-  congestion-reduced) cap. Guards: a split needs ≥ `2 × 512 KiB` remaining,
-  bytes are never duplicated, and state snapshots are taken under the manager lock, so the
-  saved list is always a valid contiguous partition. Retries never split. `--dry-run`
-  reports the initial segment count in `plan.segments` and the effective cap in
-  `connections`; adaptive is ignored for single-stream downloads (`--no-range`,
-  non-Range/chunked, unknown length).
-* **Congestion backoff (`--adaptive` only).** Retryable failures (network errors, 408, 429,
-  5xx) are reported to the manager; three within 10 s lower the active cap by one (minimum
-  1), pause splits for 15 s, and print an informational
-  `congestion detected; lowering adaptive connection cap to N` line (suppressed by
-  `--quiet`). The reduction lasts for the run; running workers finish, bytes are not
-  discarded, and resume is unaffected.
-* **Bandwidth limiter (`--limit-rate`).** A single process-wide `RateLimiter` token bucket
-  is shared by every segment and single-stream worker and across sequential batch files.
-  `0` is unlimited; burst capacity is `min(rate, 1 MiB)`, i.e. up to one second of the rate
-  capped at 1 MiB, so long-run throughput converges to the rate. `throttle()` waits on the
-  stop event, keeping Ctrl+C/resume responsive.
-* **Batch queue.** Positional URLs and `--urls-file` entries (UTF-8 with BOM tolerance, one
-  URL per line, `#` comments, CRLF fine) are collected into one ordered list. A single URL
-  keeps the single-file path; more than one runs `_run_batch`: per-file probe/target/lock/
-  state/retries, sequential continue-on-error, optional `--fail-fast` (remaining URLs
-  reported `skipped`), one shared stop/interrupt handler and one limiter. `-o`/`--clean`
-  are rejected as usage errors for batches; `--json` emits the batch envelope
-  (`ok`, `status: "batch"`, `urls`, `succeeded`, `failed`, `skipped`, `duration_seconds`,
-  `files`); exit code is `0` only when everything succeeded with nothing skipped, else the
-  first failing file's code (`130` if interrupted before any failure). Per-file `.part*`
-  state means rerunning the batch resumes interrupted files individually.
-* **Resume.** A `.part` plus valid state with matching total and strong ETag (or
-  Last-Modified when no ETag) resumes each segment at `start + done` with `If-Range`; the
-  `206` and `Content-Range` start are validated and short `206` bodies are looped. Adaptive
-  split layouts are resumed exactly as stored (they are ordinary contiguous segments, even
-  above a later `-n`). On identity change or loss of Range support, partial artifacts are
-  discarded and the transfer restarts (`restarted: true`). A mid-transfer `200` aborts as
-  `range_lost` with state preserved; the next run restarts single-stream.
-* **Finalize.** Total size is verified and SHA-256 computed (unless `--no-hash`); a
-  mismatch sets `verification_failed`, keeps the partial state, exits `4`, and never
-  touches the final path. Success path: `fsync` then `os.replace(part, final)`, delete
-  state/lock, emit the summary/JSON.
-* **Lock.** Created with `O_EXCL`. A lock whose PID is dead is reclaimed automatically
-  (this is what makes Windows kill-and-resume work); a live PID exits `6`. `--no-lock`
-  opts out.
-* **Signals.** SIGINT/SIGTERM set a stop event, checkpoint state, exit `130`, and keep the
-  artifacts so a rerun resumes.
-* **Security/encoding.** `http`/`https` only, TLS verification on by default.
-  `Authorization`, `Cookie`, and `Proxy-Authorization` are stripped when a redirect changes
-  origin (scheme, host, or port); HTTPS→HTTP downgrades warn. Secret header values are
-  never printed. stdout/stderr are forced to UTF-8 with `errors="replace"` and the progress
-  UI is ASCII, while JSON may carry non-ASCII paths (cp936-safe). One download per output
-  path at a time.
-* **`--clean`.** Offline removal of `<out>.part`, `.part.json`, `.part.json.tmp`, and the
-  lock only when its PID is dead. Never removes the final file. Because it is offline it
-  resolves the target from the URL plus `-o`/`-d`; a filename that would come from
-  `Content-Disposition` is not known without a probe, so an explicit `-o` (or inspecting
-  the JSON `removed` list) is the reliable contract for cleaning such targets.
+MIT。

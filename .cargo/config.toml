@@ -1,0 +1,5 @@
+[resolver]
+# Tauri's latest releases can require a newer compiler than this machine has.
+# Prefer dependency releases compatible with the declared MSRV instead of
+# failing halfway through a large build.
+incompatible-rust-versions = "fallback"

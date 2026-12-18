@@ -1,327 +1,75 @@
-# Troubleshooting — `multithread-download`
+# MTD 故障排查
 
-Read failure data in this order: **exit code** → **`--json` `error.code` / `error.message`**
-→ **stderr** → the partial artifacts next to the target. For a batch, read the envelope's
-`files[]` entries and their per-file `error` objects. Use `-v` for a debug log on stderr
-(secret header values are redacted), and `--help` as the authoritative flag list.
+先看退出码和 JSON 中的 `error.code`、`error.message`、`error.hint`；不要只贴最后一行进度。带 `--json` 重跑一次可得到完整错误对象。分享日志前去掉 URL 查询参数、文件名和请求头，不要把 Cookie、Authorization 或签名 URL 发到公开位置。
 
-Commands below reuse the variables from `SKILL.md`:
+## 常见错误码
 
-```powershell
-$SkillDir = "C:\Users\lzy\.dsh\skills\multithread-download"  # base directory from the skill tool
-$DL = Join-Path $SkillDir "scripts\download.py"
-```
-
-## 1. Artifacts and state-file anatomy
-
-A download creates these files next to the final output, for target `<out>`:
-
-| Artifact | Purpose |
-|---|---|
-| `<out>` | Final file. Created only by atomic replace after size/hash verification. |
-| `<out>.part` | Partial data: preallocated at full size in multi mode, growing in single mode. |
-| `<out>.part.json` | Resume state (segment progress, identity validators, path). |
-| `<out>.part.lock` | Single-writer lock: `{"pid": <int>, "started": "<ISO-8601>"}`; heartbeat is the file mtime. |
-| `<out>.part.json.tmp` | Transient atomic state write. Ignore it; a stale one is harmless. |
-
-The lock is **not** resume state: it is released on every clean exit — including exits `3`,
-`4`, and `5` — and is normally absent afterwards. What a rerun resumes from is
-`<out>.part` plus `<out>.part.json`. Only a forcibly killed process leaves a lock behind;
-the next run reclaims it because the recorded PID is dead.
-
-Multi-mode state (fields are exact):
-
-```json
-{
-  "version": 1,
-  "mode": "multi",
-  "url": "original URL",
-  "final_url": "URL after redirects",
-  "path": "absolute final path",
-  "total_size": 10485760,
-  "etag": "\"abc\"",
-  "last_modified": "Wed, 21 Oct 2026 07:28:00 GMT",
-  "supports_range": true,
-  "connections": 8,
-  "segments": [{"start": 0, "end": 1310720, "done": 0}],
-  "created_at": "ISO-8601",
-  "updated_at": "ISO-8601",
-  "verification_failed": false
-}
-```
-
-* Segments are half-open `[start, end)`; `done` is the number of bytes already written for
-  that segment, so resume starts each worker at `start + done`.
-* With `--adaptive`, `segments` can grow during a run — including late-phase
-  rebalancing, when finished workers free slots that split lagging segments — and entries
-  may be non-uniform in size. They always form a contiguous, non-overlapping partition
-  (`done <= end - start`); the total persisted count can exceed `-n`, bounded by
-  `min(4096, max(16, 8 × n))`.
-* The `connections` field is the planned/effective active cap. Adaptive congestion backoff
-  can lower the runtime cap below it without rewriting the state, and after a rerun with a
-  lower `-n` it can be smaller than the stored segment count. A stored layout is resumed
-  exactly as stored; segments beyond the current cap wait their turn in the worker pool.
-* A resume is accepted only when the state matches the current server identity: same
-  total size plus a strong `etag` — or `last_modified` when no ETag exists. If the server
-  changed, artifacts are discarded and the download restarts (`restarted: true`).
-* `supports_range: false` means single-stream mode. Single-stream state is
-  `{"version":1,"mode":"single","url":...,"final_url":...,"path":...,"total_size":<int|null>,
-  "bytes":<int>,"created_at":...,"updated_at":...}` and is **not resumable**.
-* `verification_failed: true` marks a partial whose size or SHA-256 check failed. The final
-  path was not touched; the next run must not reuse this partial blindly — reset with
-  `--clean`.
-
-Do not hand-edit these files. Do not delete them to "fix" a problem; the supported reset
-is `--clean`.
-
-## 2. Recovery recipes
-
-| Situation | Action |
-|---|---|
-| Interrupted (exit `130`, or a forcibly killed process) | Rerun the **identical** command; it resumes. |
-| Exit `3` after network trouble | Rerun the identical command once; state is kept. |
-| Stale/corrupt state, wrong URL, changed target | `--clean`, then download again. |
-| Final file exists and is complete | Nothing: a matching size returns `already_exists`, exit `0`. |
-| Final file exists, need a fresh copy | `--overwrite`. |
-| Verification failure (exit `4`, hash or size) | `--overwrite` to download a fresh copy (it replaces the final file and discards partial state), or `--clean` first. A plain rerun re-verifies the same bad partial and exits `4` again. |
-| `range_lost` error | State preserved; rerun the identical command — it restarts single-stream automatically. |
-| `restarted: true` in JSON | Server identity changed; automatic, no action needed. |
-| Repeated retryable errors, or `congestion detected; lowering adaptive connection cap to N` on stderr | Adaptive congestion backoff fired: three retryable failures (network/408/429/5xx) within 10 s lowered the cap for the rest of the run. Let it finish; rerun with a lower `-n` if the host keeps limiting. |
-| One URL in a batch failed while the others continued | Expected: the queue continues and the process exit code is the first failure's code. Inspect `files[]`; rerun the same batch to resume interrupted/failed files. |
-| Batch refused with "-o/--output can only be used with a single URL" | `-o` and `--clean` are single-URL only; use `-d DIR` for batches. |
-| `--limit-rate` seems slower than expected | Bursts are at most 1 s of the rate (≤1 MiB), so the average settles at the configured rate on longer transfers; a batch shares the same cap, so per-file speed is lower. |
-| Download claims success but you want certainty | `Get-FileHash "<out>" -Algorithm SHA256` and compare with the published hash. |
-
-```powershell
-# Resume: same URL, same destination, same options.
-python $DL "https://example.com/file.bin" -d "D:\Downloads" --json
-
-# Reset only the partial artifacts (offline; the final file is not removed).
-python $DL "https://example.com/file.bin" -d "D:\Downloads" --clean
-
-# Replace an existing final file with a fresh download.
-python $DL "https://example.com/file.bin" -d "D:\Downloads" --overwrite --json
-```
-
-`--clean` removes `<out>.part`, `<out>.part.json`, `<out>.part.json.tmp`, and the lock
-only when its PID is not alive. A live lock makes it exit `6`. It runs without network
-access, so it derives the target from the URL plus `-o`/`-d` — a filename that came from
-the server's `Content-Disposition` is not known offline. If the download was named that
-way, pass the exact `-o` path to `--clean`, or confirm what was removed via the JSON
-`removed` list.
-
-## 3. Lock recovery — exit `6`, `error.code: "locked"`
-
-The lock guarantees one download per output path at a time; it is not an error in the
-downloader.
-
-1. Inspect the lock: `Get-Content "D:\Downloads\file.bin.part.lock"`.
-2. Check the PID: `Get-Process -Id <pid> -ErrorAction SilentlyContinue`.
-3. **Alive** → another download is running: wait for it to finish. Do not kill or delete
-   anything unless you know that process is yours to stop.
-4. **Dead** → just rerun the identical command. A lock whose PID is dead is reclaimed
-   automatically; this is what makes kill-and-resume on Windows work.
-5. If a dead lock somehow persists, `--clean` removes it. Manual deletion of
-   `.part.lock` is never the recommended fix — it can hide a real concurrency bug.
-6. `--no-lock` skips locking entirely; use it only when you are certain no other process
-   writes the same target and the target is not being resumed concurrently.
-
-## 4. HTTP status responses
-
-| Response | Typical `error.code` | Meaning / action |
+| code / 退出码 | 通常原因 | 处理 |
 |---|---|---|
-| `401` | `http_error` | Missing/expired credentials. Re-supply an authorized direct URL with `-H "Authorization: ..."` (and possibly `--referer`). If it is a paywalled paper, stop and use `nature-downloader`. |
-| `403` | `http_error` | Access denied: hotlink protection, WAF, wrong referer/UA. Try `--referer` and a matching `--user-agent`; ask the user for an authorized direct link. Do not try to defeat access controls. |
-| `404`, `410` | `http_error` | URL is gone. These are **not retried** by design; obtain a fresh link. |
-| `408` | `timeout` / `http_error` | Request timeout; retried automatically. Raise `--timeout` / `--retries` if it persists. |
-| `416` mid-transfer | `range_rejected` | Range not satisfiable: stale partial state, changed remote file, or a proxy mangling `Range`. Rerun with `--clean` or `--overwrite`; if it repeats, force `--no-range`. A `416` during the probe is not an error — the downloader falls back to single stream. |
-| `429` | `http_error` | Rate limited: retried with backoff and `Retry-After`. If it persists, lower `-n` (for example `-n 2`), wait, and retry fewer times concurrently. With `--adaptive`, repeated 429/5xx/timeouts also trigger automatic congestion backoff (see §9). |
-| `5xx` | `http_error` | Server-side failure: retried with exponential backoff. Persistent 5xx is not fixable locally; wait or find a mirror. |
-| `200` mid-transfer | `range_lost` | The server dropped Range support mid-flight. State is kept; rerun restarts single-stream. Use `--no-range` if the server can never be trusted with ranges. |
-| Range rejected during probe | — (automatic) | The server answers `400`/`403`/`405`/`406` to the range probe while HEAD works; the downloader silently switches to single stream. `--no-range` skips the probe entirely. |
-| Redirects | — | Up to 10 are followed; `final_url` records where you ended up. `Authorization`, `Cookie`, and `Proxy-Authorization` are stripped when the redirect changes origin (scheme, host, or port), and HTTPS→HTTP downgrades warn. |
+| `bad_url` / 2 | 不是 http(s)、URL 拼写错误或含非法字符 | 检查 URL；不要给 ftp://、magnet: 或本地路径 |
+| `usage` / 2 | 参数冲突或批量用了只能单文件的选项 | 看 `mtd --help`；批量用 `-d`、`--conflict`，不要用 `-o` / `--sha256` |
+| `target_exists` / 5 | 最终文件已存在且策略是 `error` | 要替换用 `--conflict overwrite`；保留两者用 `--conflict rename`；不改文件用 `--conflict skip` |
+| `locked` / 6 | 桌面应用或其他 mtd 进程正在写同一目标 | 等它结束，或在桌面暂停/移除那个任务；不要删锁文件强行并发写 |
+| `verification_failed` / 4 | 下载字节的 SHA-256 与 `--sha256` 不一致 | 核对摘要来源；重下。不要改摘要去迁就坏文件 |
+| `size_mismatch` / 4 | 内容长度与下载字节不一致 | 通常源站或中间代理截断；重试，持续复现时换来源 |
+| `network` / `timeout` / 3 | DNS、连接重置、TLS、超时、代理失败 | 先确认浏览器外能否访问；检查代理环境变量、系统时间；临时网络问题重跑即可续传 |
+| `http_status` / 3 | 401/403/404/429/5xx 等 HTTP 错误 | 见下方对应小节；401/403 检查授权头或链接有效期 |
+| `resource_changed` / 3 | 下载中 ETag/Last-Modified 或总长度改变，自动重启后仍不稳定 | 等发布停止变化；让源站提供稳定版本或镜像 |
+| `range_lost` / 3 | 服务器忽而支持、忽而不支持 Range，或 Range 响应不符合约定 | 换镜像；用 `--no-range` 强制单流（牺牲续传和多线程） |
+| `range_unsupported` | 明确要求 Range 但服务器完不支持 | 通常引擎会自动单流；若由显式限制触发，去掉限制或用 `--no-range` |
+| `io` / 3 | 无写权限、磁盘满、路径非法、被其他程序锁定文件 | 换有空间的目录、检查权限、暂时关闭独占扫描器；Windows 路径过长时缩短目录 |
+| `interrupted` / 130 | Ctrl+C 或暂停 | 用同一 URL、同一目标重跑。已保留状态会自动续传 |
+| `unsupported` | 不是普通 HTTP(S) 文件（如页面/流媒体清单） | 这不是网页视频下载器；用有权使用的直接文件地址 |
 
-Other error codes from `--json`:
+## 断点续传为什么没生效
 
-* `probe_failed` — both HEAD and the `GET Range: bytes=0-0` fallback failed; usually
-  URL/DNS/TLS/proxy (see next section).
-* `bad_url` / `usage` — fix the command; URL schemes must be `http` or `https`.
-* `timeout` — raise `--timeout`, `--retries`, or reduce `-n`.
-* `io_error` — local write failure: permissions, antivirus/indexer holding `.part`,
-  file open elsewhere. Close handles and retry once.
-* `unexpected` — run with `-v`, capture stderr, and treat the JSON `message` as the lead.
+安全续传要求重新联系服务器后仍能确认是同一份资源：强 ETag 或 Last-Modified、相同总长度、自洽的检查点、范围响应正确。下列情况会从头下载或报错：
 
-## 5. TLS, proxy, DNS
+- 源站不提供强验证器，或在两次请求间修改了文件。v2 不把不同版本拼成一个文件。
+- 你换了输出文件名、目录或 URL（包括会改变内容的查询参数）。恢复时要用原目标位置和原 URL。
+- `.part.json` 被手工修改、磁盘坏块或另一个不遵守锁的程序同时写入。坏的检查点不会用于发布。
+- 服务器忽略 Range、返回 200 而不是 206、`Content-Range` 总长不符或自己中途截断连接。引擎会切换/重试/重启，始终不能成功时给出错误。
+- 旧 v1 状态字段缺失、总长度不一致、PID 文件还在但进程早已崩溃等。旧状态只在可验证时复用；不能确认就安全重下。
 
-**TLS (`tls_error`).** Verification is on by default and stays on. Causes: system clock
-skew, a corporate TLS-inspection proxy, a self-signed staging server, or an old Python.
+不要为了“让它续传”手工删 `.part.json` 里的校验字段；那会绕过保护。若磁盘空间不够，先释放空间；若想重来，使用 `--clean`（只在确认没有写入者时）或让引擎安全重启。
 
-```powershell
-# Only when the user explicitly accepts the risk for this host:
-python $DL "https://..." -d "D:\Downloads" --insecure --json
-```
+## HTTP 状态
 
-Prefer fixing trust: install the corporate root CA in the Windows certificate store, or
-point Python at a CA bundle via `$env:SSL_CERT_FILE = "C:\certs\corp-ca.pem"`, then retry
-without `--insecure`. Never disable verification for content where a tampered file matters
-without the user's explicit agreement.
+- **401 / 403**：链接过期、需要登录或站点阻止该客户端。确认你被允许下载，提供有效的 `-H 'Authorization: Bearer …'` 或 `-H 'Cookie: …'`。不要把凭据发到日志。站点主动限制时不要绕过访问控制。
+- **404 / 410**：URL 失效。重新获取下载地址。
+- **429 / 503**：被限速或服务暂不可用。引擎会按 `Retry-After`（如提供）和指数退避重试；同时减少 `--jobs`、`-n`，并尽量避免密集重试。持续失败就别在同一时刻反复轰炸源站。
+- **5xx**：临时或持续的服务错误。先重试；若 HTML 错误页被当成文件返回，服务器通常不会同时提供合法的文件长度和校验值，完成文件会被完整性核验挡住。
+- **3xx 重定向**：引擎跟随安全的重定向并更新 `final_url`。跨源时通常会去掉敏感的 `Authorization` 头；需要目标源授权时给它单独的、权限最小的 URL/头。
 
-**Proxy.** Python's standard HTTP stack reads `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY`
-from the environment. Set them for the command, verify with `-v` that the request path is
-the proxy, then rerun:
+## 网络、证书与代理
 
-```powershell
-$env:HTTPS_PROXY = "http://proxy.example.com:8080"
-$env:HTTP_PROXY  = "http://proxy.example.com:8080"
-$env:NO_PROXY    = "127.0.0.1,localhost"
-python $DL "https://..." -d "D:\Downloads" --json
-```
+- 先在当前 shell 测试同一 URL：`curl.exe -I <url>`。如果这里也失败，优先修网络而不是调大 `--retries`。
+- 公司代理：用 `--proxy http://proxy:port`，或设置 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`。SOCKS 代理可用 `socks5h://…`。密码放环境变量而不是命令历史。
+- TLS 失败先看系统时间与证书链。`--insecure` 只为受控的本地测试或临时恢复使用，它关闭身份验证；不要把带 `--insecure` 的命令当长期方案。
+- 不要用 `--no-range` 掩盖坏掉的分段服务器后还期望断点续传；单流中断一般要从头重下。
 
-Percent-encode credentials and special characters in proxy URLs. A proxy can also block
-`Range`, produce `416`/`range_rejected`, or buffer the whole file — if parallel mode
-misbehaves only behind the proxy, use `--no-range`.
+## 锁、占用与清理
 
-**DNS.** `probe_failed` with a hostname error is usually DNS:
+同一目标同一时刻只能有一个写入者。锁由引擎的 OS 句柄保护，正常退出或崩溃后自动释放；无需手工删 `.part.lock`。看到 6/locked 时：
 
-```powershell
-Resolve-DnsName example.com
-Test-NetConnection example.com -Port 443
-```
+1. 打开桌面应用，查看是否有同名任务正在下载或暂停在 `pausing` 状态；等它停下。
+2. 检查任务管理器是否还有 mtd.exe / mtd-desktop.exe 在完成收尾。
+3. 确实没有写入者时再考虑 `--clean`；它只清当前目标的中间文件，拒绝清理被写入者持有的目标，并永不删除最终文件和目录。
 
-Check VPN/split-DNS, a hosts-file override, or a changed CDN hostname.
+杀毒软件、索引服务或同步盘可能短暂占用 `.part`；收尾清理会重试。若磁盘/权限错误反复出现，把保存目录换到本地普通目录（如 `D:\Downloads`）再试，不要在网络共享盘上多进程写同一文件。
 
-## 6. Hash and size mismatch — exit `4`
+## 桌面应用
 
-`verification_failed` and `size_mismatch` mean the bytes on disk do not match what the
-server promised. The final file is **not** created and the partial is kept for diagnosis.
+- **窗口打不开/白屏**：确认 WebView2 Runtime 已安装（Windows 11 自带，Windows 10 可能需要安装）。开发构建的白屏与 `npm run dev` 有关；安装版不访问 localhost。重新启动应用；若仍空白，检查 `%LOCALAPPDATA%` 下应用日志/事件查看器的崩溃信息。
+- **关掉窗口还在下载**：这是“关闭到托盘”的默认行为。托盘菜单选择退出才结束进程。要在首次关闭时直接退出，可在设置中关闭“关闭窗口时最小化到托盘”。
+- **完成了但文件不在**：在任务卡片用“打开所在位置”；检查任务记录里保存的目录是否还在。不要把任务卡片上的“移除”当删除文件——最终文件本来就保留，除非你在资源管理器中自己删除。
+- **启动后自动续传不符合预期**：设置里关闭“启动时恢复未完成任务”。关闭时仍在下载的任务会保留检查点；在列表中按“继续”即可。
+- **授权请求头消失**：这是默认保护。带 Cookie/Authorization 的任务只在当前内存会话保存；如果要跨应用重启继续，需要在添加时显式勾选“记住此任务的授权”，它存进系统凭据库。取消勾选或删除凭据不会撤销源站已签发的令牌。
+- **请人帮忙时**：提供错误码、时间、是否桌面/CLI、是否可稳定复现，以及已脱敏日志。不要提供含签名参数的完整 URL、Cookie 或 Authorization。
 
-1. Re-check the expected checksum at the official source; a hash copied from a mirror or
-   chat message is the most common cause.
-2. Reset and retry once: `--overwrite` starts a clean download (replacing the final file
-   if present); `--clean` followed by the normal command also works. A plain rerun simply
-   re-verifies the same failed partial and exits `4` again.
-3. If it mismatches again, the remote content or the network path is the problem. Compare
-   `total_bytes` with the advertised size; try `--no-range` to rule out a Range bug; if it
-   still fails, report the actual hash and do not install the file.
-4. Existing final file plus `--sha256` mismatch exits `4` with a hint to use
-   `--overwrite`; the file is incomplete, corrupt, or from another version.
-5. `--no-hash` skips integrity checking. Do not use it for release artifacts unless the
-   user explicitly wants speed over verification.
+## 从 v1 迁移
 
-Independent check of a finished file:
-
-```powershell
-(Get-FileHash "D:\Downloads\file.bin" -Algorithm SHA256).Hash.ToLower()
-```
-
-## 7. Disk space — exit `3`, `error.code: "disk_space"`
-
-* Multi mode preallocates `<out>.part` at the final size in the destination directory, so
-  free space must cover the whole file plus a small safety margin (the planner keeps about
-  16 MiB spare). A nearly full volume fails at plan time with `disk_space`.
-* Check the target volume, not `C:`: `Get-PSDrive D` or `Get-Volume -DriveLetter D`.
-* The final atomic replace happens in the same directory, so the partial and final file
-  share one volume; no second copy of the full size is needed.
-* To abandon a download and reclaim the preallocated space, use `--clean` (never delete
-  `.part` by hand if you might want to resume).
-* Avoid destinations on system/temp drives; prefer a data drive with headroom for the
-  file plus normal growth.
-
-## 8. Long paths, filenames, encoding
-
-* Windows legacy path limit is 260 characters unless long-path support is enabled. Keep
-  the destination root short (for example `D:\dl`); the derived filename is capped at 150
-  characters but the directory path still counts toward the limit.
-* Server-provided names are sanitized: invalid characters replaced, reserved device names
-  (`CON`, `PRN`, `AUX`, `NUL`, `COM1-9`, `LPT1-9`) protected, trailing dots/spaces
-  stripped. If the derived name is wrong or collides, pass `-o "D:\Downloads\name.ext"`.
-* Two different URLs that derive the same filename in one directory will conflict on the
-  second download; separate them with different `-d` directories or explicit `-o` paths
-  (only one download per output path can run at a time).
-* Chinese/space paths are fine when quoted. The downloader forces UTF-8 output; if a
-  cp936/legacy console garbles Chinese in JSON, set
-  `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8` and parse JSON rather than
-  text. A garbled console is a display issue, not a download failure.
-* Custom headers passed with `-H` must be Latin-1 (HTTP constraint). A non-Latin-1 header
-  name or value is rejected as a usage error (exit `2`); percent-encode such values or
-  keep them ASCII. Paths in `-o`/`-d` are unaffected and may contain Chinese.
-* A malformed `--sha256` (not exactly 64 hexadecimal characters) is a usage error, exit
-  `2`; the digest is case-insensitive.
-
-## 9. Batch runs, adaptive congestion, and rate limiting
-
-**Batch failures are isolated.** With several URLs, each file is a normal single-file
-download with its own target, lock, state, and errors. The queue continues after a failed
-file by default; `--fail-fast` stops and reports the remaining URLs as `skipped`. The
-process exit code is `0` only when all succeeded and none were skipped, otherwise the first
-failing file's exit code (`130` on interrupt). `--json` prints one envelope
-(`status: "batch"`, `urls`/`succeeded`/`failed`/`skipped`, `files[]`); read the per-file
-`error` objects inside `files[]`.
-
-* Per-file resume: rerun the identical batch command. Interrupted files resume from their
-  own `<out>.part*`, completed files report `already_exists`, and `--fail-fast` does not
-  change what can resume.
-* Two URLs that derive the same filename in one directory conflict (the second reports exit
-  `5`); the rest of the batch continues. Give them distinct `-d` directories (batch `-o` and
-  `--clean` are single-URL-only usage errors).
-* An interrupted batch keeps every per-file partial state; the exit code is `130` unless an
-  earlier file already set a failure code.
-* Batch `--dry-run` probes each URL and writes nothing; a URL that cannot be probed still
-  appears as a failed entry.
-
-**Adaptive congestion.** With `--adaptive`, three retryable failures (network errors, 408,
-429, 5xx) within 10 s lower the active connection cap by one (minimum 1) for the rest of
-the run, pause splits for 15 s, and print
-`congestion detected; lowering adaptive connection cap to N` on stderr (suppressed by
-`--quiet`, visible by default and with `-v`). Running workers finish; no bytes are lost and
-resume is unaffected. If the host keeps limiting, rerun with a lower `-n` instead of
-fighting it. Late-phase rebalancing means the persisted `.part.json` segment count can
-exceed `-n`; only concurrent workers are bounded by the cap.
-
-**Bandwidth limiting (`--limit-rate`).** One process-wide token bucket is shared by all
-segment/single-stream workers and by every file of a batch. `0` (default) is unlimited.
-Burst is up to 1 s of the configured rate, capped at 1 MiB, so short transfers finish a
-little early; the long-run average equals the rate. Throttle waits are interruptible, so
-interrupt/resume still works. An invalid rate (for example `abc`) is an argparse usage
-error, exit `2`, with no JSON. Behind a proxy or a server-side cap the effective speed may
-be lower than configured.
-
-`--urls-file` format: UTF-8 (BOM tolerated), one URL per line, blank lines and lines
-starting with `#` ignored, CRLF fine; quote the path when it contains spaces or Chinese
-characters.
-
-## 10. Known limitations
-
-* **Protocols:** `http`/`https` only. HLS (`.m3u8`), DASH (`.mpd`), FTP/SFTP, and
-  torrent/magnet are unsupported — use `ffmpeg`, an FTP client, or a torrent client.
-* **Access control:** no login flow, no JavaScript/captcha/anti-bot handling, no browser
-  cookie import, no DRM or paywall bypass. Only direct authorized URLs plus headers you
-  supply via `-H`/`--referer`. Paywalled/CNKI/publisher papers → `nature-downloader`;
-  Drive/OneDrive share pages → browser or official sync client.
-* **No built-in browser takeover:** the downloader never drives or imports a logged-in
-  browser session to satisfy interactive logins, MFA, or JS challenges. For those, use the
-  site's browser flow (or `nature-downloader` for papers) and hand this skill a direct,
-  authorized URL.
-* **Resume** requires server Range support with a stable identity (strong ETag, or
-  Last-Modified). Single-stream transfers always restart from zero. Weak or missing
-  validators can force a full restart on resume.
-* **Adaptive mode** only applies to multi-connection (Range) downloads: with `--no-range`,
-  a non-Range/chunked server, or an unknown length it is ignored and the transfer runs as
-  a normal single stream. Congestion backoff is automatic but only reduces the cap for the
-  current run.
-* **Server quirks:** some servers cap per-IP connections or reject many ranges — lower
-  `-n`, raise `--min-chunk-size`, or use `--no-range`. `--adaptive` never runs more than
-  the active cap and lowers it after repeated retryable errors, but a hard per-IP limit
-  still means lowering `-n` (or dropping `--adaptive`).
-* **Batch is sequential only:** one URL at a time, in input order; no parallel batches, no
-  per-file header/rate overrides (options apply to the whole batch), and no scheduling or
-  daemon behavior.
-* **Bandwidth limiting is process-wide only:** `--limit-rate` caps the aggregate; there is
-  no per-file or per-connection throttle and no bandwidth scheduler.
-* **Proxy configuration** is environment-based (see §5); there is no proxy CLI flag.
-* **Lock scope:** one download per output path. Do not run two downloads writing the same
-  final path; the second exits `6` unless the first is dead.
-* **`--insecure`** only disables certificate verification; it does not fix connectivity and
-  should be an explicit, last-resort opt-in.
-* **State format** is version `1`. Hand-edited state is unsupported; use `--clean` to
-  reset.
+- 旧版设置（保存目录、连接数、自适应、限速、覆盖/冲突默认值）可在 v2 首次使用后按需在设置里重设；任务历史不会假装成 v2 队列复活。
+- 需要旧版断点的，请将 v1 的 `<文件>.part`、`<文件>.part.json` 与目标文件留在同一目录，再用新 CLI 对同一 URL 和同一目标运行。验证器、长度或布局对不上时会安全重下，而不是必须成功续传。
+- 旧 `download.py` 和它的 Python 依赖不再是运行条件。脚本里写死 Python 脚本路径的地方应改为 `mtd.exe`，直接参数不变的核心选项见 [CONTRACT.md](../CONTRACT.md)。
+- 出问题可回滚到 Git 标签 `v1.2.0-python`。不同时运行两代程序写同一目标。

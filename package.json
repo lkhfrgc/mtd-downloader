@@ -1,0 +1,13 @@
+{
+  "name": "mtd-workspace",
+  "private": true,
+  "version": "2.0.0",
+  "scripts": {
+    "dev": "npm --prefix desktop run dev",
+    "build": "npm --prefix desktop run build",
+    "tauri": "tauri"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.0.0"
+  }
+}
