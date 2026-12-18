@@ -355,6 +355,65 @@ async fn pause_then_legacy_state_resumes_to_the_same_file() {
     assert_no_intermediate_state(&target);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn rename_conflict_resumes_its_own_checkpoint_without_renaming() {
+    let data = Arc::new(sample_bytes(1024 * 1024 + 111));
+    let served = data.clone();
+    let server = TestServer::start(move |request, stream, _| {
+        send_range(stream, &request, &served, Some(Duration::from_millis(30)));
+    });
+    let directory = tempfile::tempdir().unwrap();
+    let url = server.url("/resume-rename.bin");
+    let mut spec = spec_for(&url, &directory);
+    spec.adaptive = false;
+    spec.conflict = ConflictPolicy::Rename;
+    spec.file_name = Some("resume-rename.bin".into());
+
+    let mut handle = spawn_download(spec.clone(), RunOptions::default());
+    let mut events = handle.subscribe();
+    let control = handle.control();
+    let waiter = tokio::spawn(async move { handle.wait().await });
+    let paused = loop {
+        match timeout(Duration::from_secs(15), events.recv())
+            .await
+            .expect("no progress before timeout")
+            .expect("event channel closed")
+        {
+            DownloadEvent::Progress { progress } if progress.done >= 96 * 1024 => {
+                control.pause();
+                break timeout(Duration::from_secs(20), waiter)
+                    .await
+                    .expect("pause timed out")
+                    .expect("download task panicked");
+            }
+            _ => continue,
+        }
+    };
+    assert_eq!(paused.status, "paused", "wrong pause result: {:?}", paused.error);
+    assert!(paused.bytes > 0);
+    let target = final_path(&directory, "resume-rename.bin");
+    assert!(target.with_extension("bin.part").exists());
+
+    // This is the desktop task-manager path: the saved name is passed again
+    // with the Rename policy. The task's own .part is not a competing file.
+    let result = timeout(
+        Duration::from_secs(30),
+        spawn_download(spec, RunOptions::default()).wait(),
+    )
+    .await
+    .expect("resume timed out");
+    assert!(result.ok, "resume failed: {:?}", result.error);
+    assert!(
+        result.resumed_from_bytes > 0,
+        "expected the existing checkpoint to be reused"
+    );
+    assert_eq!(result.resumed_from_bytes, paused.bytes);
+    assert_eq!(result.path.as_deref(), target.to_str());
+    assert!(!final_path(&directory, "resume-rename (1).bin").exists());
+    assert_eq!(fs::read(&target).unwrap(), *data);
+    assert_no_intermediate_state(&target);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn server_without_ranges_falls_back_to_one_stream() {
     let data = Arc::new(sample_bytes(540 * 1024 + 9));

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, messageOf, subscribeToEvents } from "./api";
 import { AddDialog } from "./AddDialog";
 import { formatBytes, formatPercent, formatSpeed } from "./format";
@@ -6,56 +7,48 @@ import { Icon, type IconName } from "./icons";
 import { Modal } from "./Modal";
 import { SettingsDialog } from "./SettingsDialog";
 import { TaskCard, type TaskAction } from "./TaskCard";
-import type {
-  Settings,
-  TaskProgress,
-  TaskRecord,
-  View,
-} from "./types";
+import type { Settings, TaskProgress, TaskRecord, View } from "./types";
 
-const filters: { id: View; label: string; icon: IconName }[] = [
-  { id: "all", label: "全部任务", icon: "all" },
-  { id: "active", label: "下载中", icon: "active" },
-  { id: "paused", label: "已暂停", icon: "paused" },
-  { id: "completed", label: "已完成", icon: "check" },
-  { id: "failed", label: "下载失败", icon: "warning" },
+const filters: { id: View; label: string }[] = [
+  { id: "all", label: "全部任务" },
+  { id: "active", label: "下载中" },
+  { id: "paused", label: "已暂停" },
+  { id: "completed", label: "已完成" },
+  { id: "failed", label: "失败" },
 ];
 
 const viewTitles: Record<View, string> = {
   all: "全部任务",
-  active: "正在处理",
+  active: "正在下载",
   paused: "已暂停",
   completed: "已完成",
-  failed: "需要关注",
+  failed: "下载失败",
 };
 
-const emptyCopy: Record<
-  View,
-  { title: string; body: string; icon: IconName }
-> = {
+const emptyCopy: Record<View, { title: string; body: string; icon: IconName }> = {
   all: {
-    title: "这里还没有任务",
-    body: "新建一个下载，或者换个筛选条件看看。",
-    icon: "box",
+    title: "还没有下载任务",
+    body: "粘贴一个或多个 HTTP(S) 链接，剩下的交给队列。",
+    icon: "download",
   },
   active: {
-    title: "目前没有正在下载的任务",
-    body: "队列正在休息。新建下载或继续一个已暂停的任务。",
+    title: "当前没有正在下载的任务",
+    body: "新建一个下载，或继续已暂停的任务。",
     icon: "active",
   },
   paused: {
     title: "没有已暂停的任务",
-    body: "暂停任务后，断点会保存在本机，随时可以接着下载。",
+    body: "暂停后的任务会保留在本机，随时可以从断点继续。",
     icon: "paused",
   },
   completed: {
     title: "还没有完成的任务",
-    body: "下载完成、校验通过的文件会出现在这里。",
+    body: "下载并校验完成的文件会出现在这里。",
     icon: "check",
   },
   failed: {
     title: "没有失败的任务",
-    body: "一切正常。如果网络出错，这里会说明原因和下一步。",
+    body: "下载失败时会在这里说明原因和下一步。",
     icon: "warning",
   },
 };
@@ -72,22 +65,6 @@ function inView(task: TaskRecord, view: View): boolean {
   if (view === "all") return true;
   if (view === "active") return activeStates.has(task.status);
   return task.status === view;
-}
-
-function dateLabel(): string {
-  return new Intl.DateTimeFormat("zh-CN", {
-    month: "long",
-    day: "numeric",
-    weekday: "long",
-  }).format(new Date());
-}
-
-function greeting(): string {
-  const hour = new Date().getHours();
-  if (hour < 5) return "夜深了";
-  if (hour < 12) return "上午好";
-  if (hour < 18) return "下午好";
-  return "晚上好";
 }
 
 export default function App() {
@@ -108,13 +85,40 @@ export default function App() {
   const [removePartial, setRemovePartial] = useState(false);
   const [removePending, setRemovePending] = useState(false);
   const [toast, setToast] = useState<{ id: number; message: string } | null>(null);
+  const [maximized, setMaximized] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const toastId = useRef(0);
+  const appWindow = useMemo(() => getCurrentWindow(), []);
 
   const showToast = useCallback((message: string) => {
     toastId.current += 1;
     setToast({ id: toastId.current, message });
   }, []);
+
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    const sync = () => {
+      void appWindow
+        .isMaximized()
+        .then((value) => {
+          if (!disposed) setMaximized(value);
+        })
+        .catch(() => undefined);
+    };
+    sync();
+    void appWindow
+      .onResized(sync)
+      .then((stop) => {
+        if (disposed) stop();
+        else unlisten = stop;
+      })
+      .catch(() => undefined);
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [appWindow]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -272,9 +276,7 @@ export default function App() {
     return [...filtered].sort((left, right) => {
       if (sort === "name") return left.name.localeCompare(right.name, "zh-CN");
       if (sort === "progress") return formatPercent(right) - formatPercent(left);
-      return (
-        new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime()
-      );
+      return new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime();
     });
   }, [displayedTasks, query, sort, view]);
 
@@ -304,16 +306,12 @@ export default function App() {
     if (busy.has(task.id)) return;
     setTaskBusy(task.id, true);
     try {
-      if (action === "pause") {
-        await api.pauseTask(task.id);
-      } else if (action === "resume") {
+      if (action === "pause") await api.pauseTask(task.id);
+      else if (action === "resume") {
         clearProgress(task.id);
         await api.resumeTask(task.id);
-      } else if (action === "open") {
-        await api.openTask(task.id);
-      } else if (action === "reveal") {
-        await api.revealTask(task.id);
-      }
+      } else if (action === "open") await api.openTask(task.id);
+      else if (action === "reveal") await api.revealTask(task.id);
     } catch (failure) {
       showToast(messageOf(failure));
     } finally {
@@ -342,12 +340,9 @@ export default function App() {
     if (!removeTarget || removePending) return;
     setRemovePending(true);
     try {
-      const deletePartial =
-        removePartial && removeTarget.status !== "completed";
+      const deletePartial = removePartial && removeTarget.status !== "completed";
       await api.removeTask(removeTarget.id, deletePartial);
-      setTasks((previous) =>
-        previous.filter((task) => task.id !== removeTarget.id),
-      );
+      setTasks((previous) => previous.filter((task) => task.id !== removeTarget.id));
       clearProgress(removeTarget.id);
       setRemoveTarget(null);
       showToast("任务已移除");
@@ -363,9 +358,7 @@ export default function App() {
     setBulkBusy(true);
     try {
       const removed = await api.clearCompleted();
-      setTasks((previous) =>
-        previous.filter((task) => task.status !== "completed"),
-      );
+      setTasks((previous) => previous.filter((task) => task.status !== "completed"));
       showToast(removed > 0 ? `已清除 ${removed} 条完成记录` : "没有可清除的完成记录");
     } catch (failure) {
       showToast(messageOf(failure));
@@ -383,125 +376,205 @@ export default function App() {
     });
   };
 
+  const windowError = (failure: unknown) => showToast(messageOf(failure));
+  const minimize = () => void appWindow.minimize().catch(windowError);
+  const toggleMaximize = () => void appWindow.toggleMaximize().catch(windowError);
+  const closeWindow = () => void appWindow.close().catch(windowError);
+
   const hasRunning = displayedTasks.some(
     (task) => task.status === "downloading" || task.status === "queued",
   );
   const hasPaused = displayedTasks.some((task) => task.status === "paused");
   const filterEmpty = emptyCopy[view];
   const isSearching = query.trim().length > 0;
+  const statusSummary = hasRunning
+    ? `${counts.active} 个活动任务${aggregateSpeed > 0 ? ` · 合计 ${formatSpeed(aggregateSpeed)}` : ""}`
+    : counts.paused > 0
+      ? `${counts.paused} 个任务等待继续`
+      : counts.failed > 0
+        ? `${counts.failed} 个任务需要处理`
+        : "队列已处理完毕";
 
   return (
-    <div className="app-shell">
-      <aside className="sidebar">
-        <div className="brand">
-          <div className="brand-mark" aria-hidden="true">
-            <Icon name="download" size={23} strokeWidth={2.1} />
-          </div>
-          <div>
-            <strong>MTD</strong>
-            <span>多线程下载</span>
-          </div>
+    <div className={`app-window ${maximized ? "is-maximized" : ""}`}>
+      <header
+        className="titlebar"
+        data-tauri-drag-region
+        onDoubleClick={(event) => {
+          if ((event.target as HTMLElement).closest(".window-controls")) return;
+          toggleMaximize();
+        }}
+      >
+        <div className="titlebar-identity" data-tauri-drag-region>
+          <span className="app-icon" aria-hidden="true">
+            <Icon name="download" size={15} strokeWidth={2.2} />
+          </span>
+          <span className="titlebar-title">MTD 多线程下载器</span>
+          <span className="titlebar-divider" aria-hidden="true" />
+          <span className="titlebar-context">下载管理</span>
         </div>
+        <div className="window-controls">
+          <button
+            type="button"
+            className="caption-button"
+            onClick={minimize}
+            aria-label="最小化"
+            title="最小化"
+          >
+            <span className="caption-glyph" aria-hidden="true">
+              &#xE921;
+            </span>
+          </button>
+          <button
+            type="button"
+            className="caption-button"
+            onClick={toggleMaximize}
+            aria-label={maximized ? "还原" : "最大化"}
+            title={maximized ? "还原" : "最大化"}
+          >
+            <span className="caption-glyph" aria-hidden="true">
+              {maximized ? "\uE923" : "\uE922"}
+            </span>
+          </button>
+          <button
+            type="button"
+            className="caption-button caption-close"
+            onClick={closeWindow}
+            aria-label="关闭"
+            title="关闭"
+          >
+            <span className="caption-glyph" aria-hidden="true">
+              &#xE8BB;
+            </span>
+          </button>
+        </div>
+      </header>
 
-        <div className="sidebar-section-label">LIBRARY</div>
-        <nav className="nav-list" aria-label="任务筛选">
+      <div className="command-bar">
+        <nav className="tabs" aria-label="任务分类">
           {filters.map((item) => (
             <button
               key={item.id}
               type="button"
-              className={`nav-item ${view === item.id ? "active" : ""}`}
+              className={`tab ${view === item.id ? "active" : ""}`}
               onClick={() => setView(item.id)}
               aria-current={view === item.id ? "page" : undefined}
             >
-              <Icon name={item.icon} size={18} />
               <span>{item.label}</span>
-              <span className="nav-count">{counts[item.id]}</span>
+              <span className="tab-count">{counts[item.id]}</span>
             </button>
           ))}
         </nav>
+        <div className="command-actions">
+          <button
+            type="button"
+            className="button secondary compact"
+            onClick={() => setSettingsOpen(true)}
+            aria-label="打开设置"
+          >
+            <Icon name="settings" size={15} />
+            <span>设置</span>
+          </button>
+          <button
+            type="button"
+            className="button primary new-download-button"
+            onClick={() => setAddOpen(true)}
+          >
+            <Icon name="plus" size={16} strokeWidth={2.2} />
+            新建下载
+            <kbd>Ctrl N</kbd>
+          </button>
+        </div>
+      </div>
 
-        <section className="pulse-card" aria-label="下载状态">
-          <div className="pulse-card-head">
-            <span>此刻</span>
-            <span className={`pulse-indicator ${hasRunning ? "live" : ""}`}>
-              <i />
-              {hasRunning ? "运行中" : "空闲"}
-            </span>
+      {!loading && !loadError && tasks.length > 0 && (
+        <section className="list-toolbar" aria-label="任务列表工具栏">
+          <div className="list-heading">
+            <h1>{viewTitles[view]}</h1>
+            <span className="count-badge">{counts[view]}</span>
+            <span className="list-summary">{statusSummary}</span>
           </div>
-          <div className="pulse-speed">{formatSpeed(aggregateSpeed)}</div>
-          <div className="pulse-caption">
-            {hasRunning
-              ? `${counts.active} 个任务正在队列中`
-              : counts.paused > 0
-                ? `${counts.paused} 个任务等待继续`
-                : "所有任务都处理好了"}
-          </div>
-          <div className={`pulse-bars ${hasRunning ? "live" : ""}`} aria-hidden="true">
-            {[0, 1, 2, 3, 4, 5, 6, 7].map((bar) => (
-              <span key={bar} style={{ animationDelay: `${bar * 0.09}s` }} />
-            ))}
-          </div>
-          <div className="pulse-limit">
-            <Icon name="gauge" size={14} />
-            {settings && settings.globalRateLimit > 0
-              ? `全局限速 ${formatBytes(settings.globalRateLimit)}/s`
-              : "全局限速 不限"}
+          <div className="list-tools">
+            {hasRunning && (
+              <button
+                type="button"
+                className="button ghost compact"
+                onClick={() => void bulkAction("pause")}
+                disabled={bulkBusy}
+              >
+                <Icon name="pause" size={14} />
+                全部暂停
+              </button>
+            )}
+            {hasPaused && (
+              <button
+                type="button"
+                className="button ghost compact"
+                onClick={() => void bulkAction("resume")}
+                disabled={bulkBusy}
+              >
+                <Icon name="play" size={14} />
+                全部继续
+              </button>
+            )}
+            {view === "completed" && counts.completed > 0 && (
+              <button
+                type="button"
+                className="button ghost compact"
+                onClick={() => void clearCompleted()}
+                disabled={bulkBusy}
+              >
+                <Icon name="trash" size={14} />
+                清除记录
+              </button>
+            )}
+            <label className="search-box">
+              <span className="sr-only">搜索任务</span>
+              <Icon name="search" size={15} />
+              <input
+                ref={searchRef}
+                type="search"
+                value={query}
+                placeholder="搜索文件名或链接"
+                onChange={(event) => setQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") {
+                    setQuery("");
+                    searchRef.current?.blur();
+                  }
+                }}
+              />
+              {query && (
+                <button
+                  type="button"
+                  className="search-clear"
+                  onClick={() => setQuery("")}
+                  aria-label="清除搜索"
+                >
+                  <Icon name="close" size={13} />
+                </button>
+              )}
+            </label>
+            <label className="sort-box">
+              <span className="sr-only">排序方式</span>
+              <select
+                value={sort}
+                onChange={(event) => setSort(event.target.value as typeof sort)}
+              >
+                <option value="newest">最新加入</option>
+                <option value="name">按名称</option>
+                <option value="progress">按进度</option>
+              </select>
+              <Icon name="chevron" size={13} />
+            </label>
           </div>
         </section>
-
-        <div className="sidebar-spacer" />
-        <button
-          type="button"
-          className="nav-item settings-link"
-          onClick={() => setSettingsOpen(true)}
-        >
-          <Icon name="settings" size={18} />
-          <span>设置</span>
-        </button>
-        <div className="sidebar-foot">
-          <span className="foot-dot" aria-hidden="true" />
-          <span>独立桌面应用</span>
-          <span>v2.0.0</span>
-        </div>
-      </aside>
+      )}
 
       <main className="workspace">
-        <header className="page-head">
-          <div>
-            <div className="eyebrow">
-              {greeting()} · {dateLabel()}
-            </div>
-            <h1>下载，从容一点。</h1>
-            <p className="page-lead">
-              把链接放进队列，暂停、续传、校验和落盘都由它照看。
-            </p>
-          </div>
-          <div className="page-actions">
-            <button
-              type="button"
-              className="button secondary icon-label-button"
-              onClick={() => setSettingsOpen(true)}
-              aria-label="打开设置"
-            >
-              <Icon name="settings" size={17} />
-              <span>设置</span>
-            </button>
-            <button
-              type="button"
-              className="button primary new-download-button"
-              onClick={() => setAddOpen(true)}
-            >
-              <Icon name="plus" size={18} strokeWidth={2.2} />
-              新建下载
-              <kbd>Ctrl N</kbd>
-            </button>
-          </div>
-        </header>
-
         {loading ? (
           <div className="loading-layout" aria-label="正在载入任务">
             <div className="skeleton skeleton-title" />
-            <div className="skeleton skeleton-toolbar" />
             <div className="skeleton skeleton-card" />
             <div className="skeleton skeleton-card" />
             <div className="skeleton skeleton-card" />
@@ -509,223 +582,147 @@ export default function App() {
         ) : loadError ? (
           <div className="state-panel error-panel" role="alert">
             <div className="state-icon danger">
-              <Icon name="warning" size={28} />
+              <Icon name="warning" size={26} />
             </div>
             <h2>应用没有成功载入</h2>
             <p>{loadError}</p>
             <button type="button" className="button primary" onClick={() => void load()}>
-              <Icon name="refresh" size={17} />
+              <Icon name="refresh" size={15} />
               再试一次
             </button>
           </div>
         ) : tasks.length === 0 ? (
-          <section className="empty-hero">
-            <div className="hero-orbit" aria-hidden="true">
-              <span className="orbit orbit-one" />
-              <span className="orbit orbit-two" />
-              <span className="orbit-core">
-                <Icon name="download" size={44} strokeWidth={1.5} />
-              </span>
-              <span className="orbit-dot dot-one" />
-              <span className="orbit-dot dot-two" />
+          <section className="state-panel empty-state">
+            <div className="state-icon">
+              <Icon name={filterEmpty.icon} size={30} />
             </div>
-            <div className="eyebrow">READY WHEN YOU ARE</div>
-            <h2>把第一个链接放进队列</h2>
-            <p>
-              多个连接一起下载，断点安全保存，校验通过后才写入正式文件。
-              不需要浏览器，也不需要守着进度条。
-            </p>
-            <div className="hero-actions">
+            <h2>{filterEmpty.title}</h2>
+            <p>{filterEmpty.body}</p>
+            <div className="empty-actions">
               <button
                 type="button"
-                className="button primary large"
+                className="button primary"
                 onClick={() => setAddOpen(true)}
               >
-                <Icon name="plus" size={19} strokeWidth={2.2} />
-                新建第一个下载
+                <Icon name="plus" size={15} strokeWidth={2.2} />
+                新建下载
               </button>
               <button
                 type="button"
-                className="button secondary large"
+                className="button secondary"
                 onClick={() => {
-                  if (settings) void api.openDirectory(settings.downloadDir).catch((e) => showToast(messageOf(e)));
+                  if (settings)
+                    void api
+                      .openDirectory(settings.downloadDir)
+                      .catch((failure) => showToast(messageOf(failure)));
                 }}
               >
-                <Icon name="folder" size={18} />
+                <Icon name="folder" size={15} />
                 打开下载文件夹
               </button>
             </div>
-            <div className="hero-features">
-              <span>
-                <Icon name="active" size={16} />
-                多线程加速
-              </span>
-              <span>
-                <Icon name="paused" size={16} />
-                暂停与续传
-              </span>
-              <span>
-                <Icon name="shield" size={16} />
-                校验后落盘
-              </span>
-            </div>
-            <div className="hero-shortcuts">
+            <div className="empty-hint">
               <span>
                 <kbd>Ctrl N</kbd> 新建下载
               </span>
               <span>
                 <kbd>Ctrl F</kbd> 搜索任务
               </span>
-              <span>数据只保存在这台电脑上</span>
+              <span>文件只保存在本机</span>
             </div>
           </section>
-        ) : (
-          <>
-            <section className="queue-head" aria-label="任务列表工具栏">
-              <div className="queue-title">
-                <div className="queue-title-line">
-                  <h2>{viewTitles[view]}</h2>
-                  <span className="count-badge">{counts[view]}</span>
-                </div>
-                <p>
-                  {hasRunning
-                    ? `${counts.active} 个活动任务${aggregateSpeed > 0 ? ` · 合计 ${formatSpeed(aggregateSpeed)}` : ""}`
-                    : counts.paused > 0
-                      ? `${counts.paused} 个任务已保存断点`
-                      : counts.failed > 0
-                        ? `${counts.failed} 个任务需要处理`
-                        : "队列已处理完毕"}
-                </p>
-              </div>
-              <div className="queue-tools">
-                {hasRunning && (
-                  <button
-                    type="button"
-                    className="button ghost compact"
-                    onClick={() => void bulkAction("pause")}
-                    disabled={bulkBusy}
-                  >
-                    <Icon name="pause" size={15} />
-                    全部暂停
-                  </button>
-                )}
-                {hasPaused && (
-                  <button
-                    type="button"
-                    className="button ghost compact"
-                    onClick={() => void bulkAction("resume")}
-                    disabled={bulkBusy}
-                  >
-                    <Icon name="play" size={15} />
-                    全部继续
-                  </button>
-                )}
-                {view === "completed" && counts.completed > 0 && (
-                  <button
-                    type="button"
-                    className="button ghost compact"
-                    onClick={() => void clearCompleted()}
-                    disabled={bulkBusy}
-                  >
-                    <Icon name="trash" size={15} />
-                    清除记录
-                  </button>
-                )}
-                <label className="search-box">
-                  <span className="sr-only">搜索任务</span>
-                  <Icon name="search" size={17} />
-                  <input
-                    ref={searchRef}
-                    type="search"
-                    value={query}
-                    placeholder="搜索文件名或链接"
-                    onChange={(event) => setQuery(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Escape") {
-                        setQuery("");
-                        searchRef.current?.blur();
-                      }
-                    }}
-                  />
-                  {query && (
-                    <button
-                      type="button"
-                      className="search-clear"
-                      onClick={() => setQuery("")}
-                      aria-label="清除搜索"
-                    >
-                      <Icon name="close" size={14} />
-                    </button>
-                  )}
-                </label>
-                <label className="sort-box">
-                  <span className="sr-only">排序方式</span>
-                  <select value={sort} onChange={(event) => setSort(event.target.value as typeof sort)}>
-                    <option value="newest">最新加入</option>
-                    <option value="name">按名称</option>
-                    <option value="progress">按进度</option>
-                  </select>
-                  <Icon name="chevron" size={14} />
-                </label>
-              </div>
-            </section>
-
-            {visibleTasks.length === 0 ? (
-              <section className="state-panel compact-state">
-                <div className="state-icon">
-                  <Icon name={isSearching ? "search" : filterEmpty.icon} size={26} />
-                </div>
-                <h2>
-                  {isSearching
-                    ? `没有找到“${query.trim()}”`
-                    : filterEmpty.title}
-                </h2>
-                <p>
-                  {isSearching
-                    ? "换一个文件名或链接片段试试，搜索不区分大小写。"
-                    : filterEmpty.body}
-                </p>
-                {isSearching ? (
-                  <button
-                    type="button"
-                    className="button secondary"
-                    onClick={() => {
-                      setQuery("");
-                      searchRef.current?.focus();
-                    }}
-                  >
-                    清除搜索
-                  </button>
-                ) : (
-                  view !== "all" && (
-                    <button
-                      type="button"
-                      className="button secondary"
-                      onClick={() => setView("all")}
-                    >
-                      查看全部任务
-                    </button>
-                  )
-                )}
-              </section>
+        ) : visibleTasks.length === 0 ? (
+          <section className="state-panel compact-state">
+            <div className="state-icon">
+              <Icon name={isSearching ? "search" : filterEmpty.icon} size={24} />
+            </div>
+            <h2>
+              {isSearching ? `没有找到“${query.trim()}”` : filterEmpty.title}
+            </h2>
+            <p>
+              {isSearching
+                ? "换一个文件名或链接片段试试，搜索不区分大小写。"
+                : filterEmpty.body}
+            </p>
+            {isSearching ? (
+              <button
+                type="button"
+                className="button secondary"
+                onClick={() => {
+                  setQuery("");
+                  searchRef.current?.focus();
+                }}
+              >
+                清除搜索
+              </button>
             ) : (
-              <section className="task-list" aria-label="下载任务列表">
-                {visibleTasks.map((task) => (
-                  <TaskCard
-                    key={task.id}
-                    task={task}
-                    expanded={expanded.has(task.id)}
-                    busy={busy.has(task.id)}
-                    onToggle={() => toggleExpanded(task.id)}
-                    onAction={(action) => void act(task, action)}
-                    onToast={showToast}
-                  />
-                ))}
-              </section>
+              view !== "all" && (
+                <button
+                  type="button"
+                  className="button secondary"
+                  onClick={() => setView("all")}
+                >
+                  查看全部任务
+                </button>
+              )
             )}
-          </>
+          </section>
+        ) : (
+          <section className="task-table" aria-label="下载任务列表">
+            <div className="task-list-head" aria-hidden="true">
+              <span>任务</span>
+              <span>进度 / 速度</span>
+              <span className="task-list-head-actions">操作</span>
+            </div>
+            <div className="task-list">
+              {visibleTasks.map((task) => (
+                <TaskCard
+                  key={task.id}
+                  task={task}
+                  expanded={expanded.has(task.id)}
+                  busy={busy.has(task.id)}
+                  onToggle={() => toggleExpanded(task.id)}
+                  onAction={(action) => void act(task, action)}
+                  onToast={showToast}
+                />
+              ))}
+            </div>
+          </section>
         )}
       </main>
+
+      <footer className="statusbar" aria-label="应用状态">
+        <div className="statusbar-left">
+          <span>{displayedTasks.length} 个任务</span>
+          <span className="statusbar-sep" aria-hidden="true" />
+          <span className={`run-indicator ${hasRunning ? "live" : ""}`}>
+            <i aria-hidden="true" />
+            {hasRunning ? `${counts.active} 个下载中` : "空闲"}
+          </span>
+          {hasRunning && aggregateSpeed > 0 && <span>{formatSpeed(aggregateSpeed)}</span>}
+        </div>
+        <div className="statusbar-right">
+          <span>
+            {settings && settings.globalRateLimit > 0
+              ? `全局限速 ${formatBytes(settings.globalRateLimit)}/s`
+              : "全局限速 不限"}
+          </span>
+          <button
+            type="button"
+            className="status-button"
+            onClick={() => {
+              if (settings)
+                void api
+                  .openDirectory(settings.downloadDir)
+                  .catch((failure) => showToast(messageOf(failure)));
+            }}
+          >
+            打开下载文件夹
+          </button>
+          <span className="statusbar-sep" aria-hidden="true" />
+          <span className="version-label">v2.0.0</span>
+        </div>
+      </footer>
 
       {addOpen && settings && (
         <AddDialog
@@ -752,7 +749,6 @@ export default function App() {
 
       {removeTarget && (
         <Modal
-          eyebrow="REMOVE TASK"
           title={
             removeTarget.status === "completed"
               ? "从列表中移除这条记录？"
@@ -769,7 +765,7 @@ export default function App() {
           size="small"
           footer={
             <>
-              <div className="modal-foot-note">原文件永远由你掌控</div>
+              <div className="modal-foot-note">本地文件不会被自动删除</div>
               <button
                 type="button"
                 className="button secondary"
@@ -811,7 +807,7 @@ export default function App() {
 
       {toast && (
         <div className="toast" key={toast.id} role="status" aria-live="polite">
-          <Icon name="check" size={17} />
+          <Icon name="check" size={15} />
           {toast.message}
         </div>
       )}

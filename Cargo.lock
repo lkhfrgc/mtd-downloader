@@ -2531,6 +2531,7 @@ dependencies = [
  "tokio-util",
  "url",
  "uuid",
+ "window-vibrancy",
 ]
 
 [[package]]

@@ -67,10 +67,9 @@ fn error_from_info(error: mtd_core::ErrorInfo) -> TaskError {
 }
 
 fn data_dir() -> PathBuf {
-    dirs::data_local_dir()
-        .or_else(dirs::config_dir)
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("MTD")
+    // Share one application-data root with the engine's lock registry so every
+    // component follows the same `MTD_DATA_DIR` override (portable/tests too).
+    mtd_core::data_root()
 }
 
 impl Manager {
@@ -93,6 +92,7 @@ impl Manager {
         let changed_at = now();
         for record in &mut records {
             let was_running = record.status.is_active();
+            let was_queued = record.status == TaskStatus::Queued;
             record.active_connections = 0;
             record.speed_bps = 0;
             if was_running {
@@ -103,6 +103,12 @@ impl Manager {
                 } else {
                     TaskStatus::Paused
                 };
+                record.updated_at = changed_at.clone();
+                let _ = store.save_task(record);
+            } else if was_queued && !settings.auto_resume {
+                // Respect "do not start downloads when MTD opens" for tasks
+                // that had been queued behind the old concurrency limit too.
+                record.status = TaskStatus::Paused;
                 record.updated_at = changed_at.clone();
                 let _ = store.save_task(record);
             }
@@ -168,7 +174,7 @@ impl Manager {
         self.current_settings()
     }
 
-    pub fn update_settings(&self, incoming: Settings) -> Result<Settings, String> {
+    pub fn update_settings(self: &Arc<Self>, incoming: Settings) -> Result<Settings, String> {
         let settings = incoming.normalized()?;
         lock(&self.store).save_settings(&settings)?;
         {
@@ -234,7 +240,7 @@ impl Manager {
             if request.urls.len() != 1 {
                 return Err("SHA-256 校验值只能用于单个链接。".into());
             }
-            mtd_core::validate_sha256(&expected_sha).map_err(|error| error.message)?;
+            mtd_core::validate_sha256(Some(expected_sha.as_str())).map_err(|error| error.message)?;
         }
 
         let mut urls = Vec::new();
@@ -256,11 +262,12 @@ impl Manager {
         let timestamp = now();
         let mut added = Vec::with_capacity(urls.len());
         for url in urls {
-            let name = mtd_core::derive_filename_for_url(&url)
+            let url_text = url.to_string();
+            let name = mtd_core::derive_filename_for_url(&url_text)
                 .map_err(|error| format!("无法从链接推导文件名：{}", error.message))?;
             added.push(TaskRecord {
                 id: Uuid::new_v4().to_string(),
-                url,
+                url: url_text,
                 name,
                 directory: directory_string.clone(),
                 path: None,
@@ -370,7 +377,11 @@ impl Manager {
         for record in starts {
             let manager = self.clone();
             let id = record.id;
-            tokio::spawn(async move {
+            // `schedule` is called from synchronous Tauri commands as well as
+            // from Tokio tasks. `tokio::spawn` panics on the command thread
+            // (which is not a Tokio worker); Tauri's runtime accepts starts
+            // from both contexts.
+            tauri::async_runtime::spawn(async move {
                 manager.run_task(id).await;
             });
         }
@@ -539,8 +550,13 @@ impl Manager {
     fn on_engine_event(&self, id: &str, event: DownloadEvent) {
         match event {
             DownloadEvent::Progress { progress } => {
+                let mut due = false;
                 let (update, snapshot) = {
                     let mut runtime = lock(&self.runtime);
+                    due = runtime
+                        .last_progress_save
+                        .get(id)
+                        .is_none_or(|last| last.elapsed() >= Duration::from_secs(2));
                     let Some(record) =
                         runtime.records.iter_mut().find(|task| task.id == id)
                     else {
@@ -555,8 +571,12 @@ impl Manager {
                     ) {
                         return;
                     }
-                    record.bytes = record.bytes.max(progress.done);
-                    record.total_bytes = progress.total.or(record.total_bytes);
+                    // Progress must be allowed to move backwards after an
+                    // automatic fresh restart (server content changed).
+                    record.bytes = progress.done;
+                    if let Some(total) = progress.total {
+                        record.total_bytes = Some(total);
+                    }
                     record.speed_bps = progress.speed_bps;
                     if progress.connections > 0 {
                         record.connections = progress.connections;
@@ -571,20 +591,14 @@ impl Manager {
                         active_connections: record.active_connections,
                         connections: record.connections,
                     };
-                    let due = runtime
-                        .last_progress_save
-                        .get(id)
-                        .is_none_or(|last| last.elapsed() >= Duration::from_secs(2));
-                    let snapshot = if due {
-                        runtime
-                            .last_progress_save
-                            .insert(id.to_string(), Instant::now());
-                        Some(record.clone())
-                    } else {
-                        None
-                    };
+                    let snapshot = if due { Some(record.clone()) } else { None };
                     (update, snapshot)
                 };
+                if due {
+                    lock(&self.runtime)
+                        .last_progress_save
+                        .insert(id.to_string(), Instant::now());
+                }
                 let _ = self.app.emit("task-progress", update);
                 if let Some(snapshot) = snapshot {
                     self.persist_best_effort(&snapshot);
@@ -645,12 +659,13 @@ impl Manager {
         }
     }
 
-    fn finish_task(&self, id: &str, outcome: Outcome) {
+    fn finish_task(self: &Arc<Self>, id: &str, outcome: Outcome) {
         let mut completed_snapshot: Option<TaskRecord> = None;
         let mut changed = false;
         let mut persist_error: Option<String> = None;
         {
             let mut runtime = lock(&self.runtime);
+            let shutting_down = runtime.shutting_down;
             runtime.controls.remove(id);
             runtime.last_progress_save.remove(id);
             if let Some(record) = runtime.records.iter_mut().find(|task| task.id == id) {
@@ -667,7 +682,7 @@ impl Manager {
                                 record.name = name.clone();
                             }
                         }
-                        record.bytes = record.bytes.max(result.bytes);
+                        record.bytes = result.bytes;
                         record.total_bytes = result.total_bytes.or(record.total_bytes);
                         record.sha256 = result.sha256.clone().or(record.sha256.clone());
                         record.resumed_from_bytes = result.resumed_from_bytes;
@@ -684,7 +699,14 @@ impl Manager {
                             record.completed_at = Some(record.updated_at.clone());
                             record.error = None;
                         } else if paused {
-                            record.status = TaskStatus::Paused;
+                            // A graceful shutdown interrupted this worker. Keep
+                            // its checkpoint; on next launch this becomes Queued
+                            // when auto-resume is enabled, Paused otherwise.
+                            record.status = if shutting_down {
+                                TaskStatus::Queued
+                            } else {
+                                TaskStatus::Paused
+                            };
                             record.error = None;
                         } else {
                             record.status = TaskStatus::Failed;
@@ -706,7 +728,11 @@ impl Manager {
                         record.updated_at = now();
                     }
                     Outcome::Cancelled => {
-                        record.status = TaskStatus::Paused;
+                        record.status = if shutting_down {
+                            TaskStatus::Queued
+                        } else {
+                            TaskStatus::Paused
+                        };
                         record.error = None;
                         record.speed_bps = 0;
                         record.active_connections = 0;
@@ -761,7 +787,7 @@ impl Manager {
         self.schedule();
     }
 
-    pub fn pause_task(&self, id: &str) -> Result<(), String> {
+    pub fn pause_task(self: &Arc<Self>, id: &str) -> Result<(), String> {
         let snapshot = {
             let mut runtime = lock(&self.runtime);
             let token = runtime.controls.get(id).cloned();

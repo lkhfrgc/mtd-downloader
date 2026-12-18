@@ -14,12 +14,15 @@
       {
         "label": "main",
         "title": "MTD 多线程下载器",
-        "width": 1260,
-        "height": 820,
-        "minWidth": 1040,
-        "minHeight": 680,
+        "width": 1120,
+        "height": 760,
+        "minWidth": 860,
+        "minHeight": 560,
         "center": true,
-        "resizable": true
+        "resizable": true,
+        "decorations": false,
+        "transparent": true,
+        "shadow": true
       }
     ],
     "security": {

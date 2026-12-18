@@ -1,9 +1,9 @@
 /target/
 /target-core/
+src-tauri/gen/
 **/node_modules/
 **/dist/
 *.log
 *.tmp
 .DS_Store
 Thumbs.db
-

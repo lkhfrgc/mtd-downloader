@@ -31,3 +31,4 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 keyring = { version = "3", features = ["windows-native"] }
 open = "5"
+window-vibrancy = "0.8"

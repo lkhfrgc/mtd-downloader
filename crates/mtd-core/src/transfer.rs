@@ -392,7 +392,33 @@ pub(crate) async fn run_download(
         return result_with_error(result, MtdError::io(format!("create directory {}", directory.display()), error));
     }
     let base_out = directory.join(&probe.filename);
-    let out = if policy == ConflictPolicy::Rename { available_path(&base_out) } else { base_out };
+    // A resumable checkpoint belongs to the un-suffixed name. Applying
+    // `available_path` before looking for it would treat the task's own .part
+    // as a competing file and move a resumed download to "name (1).ext", make
+    // the saved state invalid (it points at the old path), and restart from 0.
+    // Keep the base name only when there is a compatible checkpoint; a real
+    // existing final file still causes the normal rename/conflict behavior.
+    let reuse_checkpoint = if policy == ConflictPolicy::Rename && !base_out.exists() {
+        let (base_part, base_state_path) = part_paths(&base_out);
+        state::read_state_file(&base_state_path).ok().is_some_and(|state| {
+            effective > 0
+                && state_compatible(
+                    &state,
+                    &probe,
+                    &spec,
+                    &base_out,
+                    &base_part,
+                    expected_sha.is_some(),
+                )
+        })
+    } else {
+        false
+    };
+    let out = if policy == ConflictPolicy::Rename && !reuse_checkpoint {
+        available_path(&base_out)
+    } else {
+        base_out
+    };
     let _lock = if spec.no_lock {
         None
     } else {

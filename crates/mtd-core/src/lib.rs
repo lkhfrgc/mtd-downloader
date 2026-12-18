@@ -17,10 +17,12 @@ mod transfer;
 mod validate;
 
 pub use api::{
-    clean_output, derive_filename_for_url, probe, spawn_download, DownloadControl, DownloadEvent,
-    DownloadHandle, DownloadResult, PlanInfo, ProbeResult, ProgressUpdate, RunOptions,
+    apply_conflict_policy, clean_output, derive_filename_for_url, probe, spawn_download,
+    DownloadControl, DownloadEvent, DownloadHandle, DownloadResult, PlanInfo, ProbeResult,
+    ProgressUpdate, RunOptions,
 };
 pub use error::{ErrorInfo, MtdError};
+pub use lock::data_root;
 pub use rate::RateLimiter;
 pub use validate::{normalize_url, parse_size, parse_rate, validate_sha256};
 

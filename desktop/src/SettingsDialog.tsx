@@ -73,7 +73,6 @@ export function SettingsDialog({
 
   return (
     <Modal
-      eyebrow="PREFERENCES"
       title="设置"
       description="默认值会用于新任务；全局限速与并发数会立即生效。"
       onClose={onClose}

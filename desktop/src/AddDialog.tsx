@@ -127,7 +127,6 @@ export function AddDialog({ settings, onClose, onAdded, onToast }: Props) {
 
   return (
     <Modal
-      eyebrow="NEW DOWNLOAD"
       title="新建下载"
       description="粘贴一个或多个直接链接，剩下的交给队列。"
       onClose={onClose}

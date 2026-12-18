@@ -87,6 +87,15 @@ pub fn run() {
                 .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;
             app.manage(manager);
             build_tray(app.handle())?;
+            // Windows 11 Mica gives the window a native material. On Windows 10
+            // (or if DWM rejects the request) the web layer has an opaque
+            // fallback background, so the app remains fully usable.
+            #[cfg(target_os = "windows")]
+            if let Some(window) = app.get_webview_window("main") {
+                if let Err(error) = window_vibrancy::apply_mica(&window, None) {
+                    eprintln!("mtd: Mica is unavailable, using the opaque surface: {error}");
+                }
+            }
             Ok(())
         })
         .on_window_event(|window, event| {

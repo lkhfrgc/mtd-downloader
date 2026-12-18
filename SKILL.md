@@ -42,8 +42,10 @@ if ($LASTEXITCODE -ne 0) { throw "MTD executable is missing or broken: $Mtd" }
 ```
 
 If `bin\mtd.exe` is missing in a source checkout, build it once with
-`cargo build --release -p mtd-cli` and use `target\release\mtd.exe`. Do not fall back
-to `scripts/download.py`; it is the retired v1 implementation.
+`cargo build --release -p mtd-cli` and use `target\release\mtd.exe`. If the checkout
+path contains non-ASCII characters and MSVC fails in a C dependency build, set
+`CARGO_TARGET_DIR` to an ASCII directory before building. Do not fall back to
+`scripts/download.py`; it is the retired v1 implementation.
 
 ## Standard invocation
 
@@ -132,15 +134,17 @@ Do not echo tokens/cookies, put them in URL query strings, write them into shell
 or paste them into your final response. If the link is signed and short-lived, use it
 directly without saving it. If a site rejects the request (401/403), report that and
 ask for an authorized URL/header instead of switching to a browser or bypassing access
-control. The CLI does not persist sensitive headers; the desktop app offers an explicit
-per-task opt-in to the system credential vault.
+control. The CLI does not persist sensitive headers. For resumable tasks, the desktop app
+stores a task's request headers in the system credential vault and keeps only a
+`has_headers` flag in its database; credentials are removed when the task ends or is
+removed.
 
 ## Common failure handling
 
 1. Read `error.code`, `error.message`, and `error.hint` from JSON; exit code 4 means
    integrity mismatch, 5 means existing final file (choose rename or ask about
    overwrite), 6 means another live writer (wait or stop that task).
-2. Rerun once for transient `network`/`timeout`/`http_status` 429/5xx; the existing
+2. Rerun once for transient `network_error`/`timeout`/`http_error` 429/5xx; the existing
    partial state resumes. If it repeats, fix the actual problem instead of retrying
    forever. For 429/503, reduce concurrency and respect `Retry-After`.
 3. If the server lacks Range, let the automatic single-stream fallback finish (no
