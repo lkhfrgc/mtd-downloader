@@ -167,10 +167,7 @@ impl DownloadHandle {
         let join = tokio::spawn(async move {
             transfer::run_download(spec_clone, options, cancel, emit, started).await
         });
-        (
-            Self { control, events, join, spec, started },
-            receiver,
-        )
+        (Self { control, events, join, spec, started }, receiver)
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<DownloadEvent> {

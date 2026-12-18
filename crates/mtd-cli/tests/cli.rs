@@ -57,11 +57,7 @@ impl FileServer {
                 }
             }
         });
-        Self {
-            addr,
-            stop,
-            join: Some(join),
-        }
+        Self { addr, stop, join: Some(join) }
     }
 
     fn url(&self, path: &str) -> String {
@@ -94,9 +90,7 @@ fn read_path(stream: &mut TcpStream) -> Option<String> {
 }
 
 fn sample(length: usize, salt: u8) -> Vec<u8> {
-    (0..length)
-        .map(|index| (index as u32).wrapping_mul(31).wrapping_add(salt as u32) as u8)
-        .collect()
+    (0..length).map(|index| (index as u32).wrapping_mul(31).wrapping_add(salt as u32) as u8).collect()
 }
 
 fn mtd() -> Command {
@@ -104,12 +98,7 @@ fn mtd() -> Command {
 }
 
 fn run(args: &[&str]) -> Output {
-    mtd()
-        .args(args)
-        .arg("--progress")
-        .arg("never")
-        .output()
-        .expect("run mtd")
+    mtd().args(args).arg("--progress").arg("never").output().expect("run mtd")
 }
 
 fn json(output: &Output) -> Value {
@@ -129,14 +118,7 @@ fn single_download_emits_clean_json_and_exit_zero() {
     let server = FileServer::start(files);
     let directory = tempfile::tempdir().unwrap();
     let url = server.url("/ok.bin");
-    let output = run(&[
-        "--json",
-        "--connections",
-        "2",
-        &url,
-        "--dir",
-        directory.path().to_str().unwrap(),
-    ]);
+    let output = run(&["--json", "--connections", "2", &url, "--dir", directory.path().to_str().unwrap()]);
     assert_eq!(
         output.status.code(),
         Some(0),
@@ -196,12 +178,7 @@ fn conflict_policies_have_stable_exit_codes_and_keep_the_old_file() {
     assert_eq!(fs::read(&target).unwrap(), b"keep me");
 
     let renamed = run(&["--json", "--conflict", "rename", &url, "--dir", &dir]);
-    assert_eq!(
-        renamed.status.code(),
-        Some(0),
-        "stderr: {}",
-        String::from_utf8_lossy(&renamed.stderr)
-    );
+    assert_eq!(renamed.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&renamed.stderr));
     let renamed_json = json(&renamed);
     let renamed_path = renamed_json["path"].as_str().unwrap();
     assert_ne!(renamed_path, target.to_str().unwrap());
@@ -225,23 +202,8 @@ fn batch_json_is_in_input_order_and_policy_skip_is_success() {
     let b = server.url("/b.bin");
     fs::write(directory.path().join("a.bin"), b"old").unwrap();
 
-    let output = run(&[
-        "--json",
-        "--conflict",
-        "skip",
-        "--jobs",
-        "2",
-        &a,
-        &b,
-        "--dir",
-        &dir,
-    ]);
-    assert_eq!(
-        output.status.code(),
-        Some(0),
-        "stderr: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let output = run(&["--json", "--conflict", "skip", "--jobs", "2", &a, &b, "--dir", &dir]);
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&output.stderr));
     let value = json(&output);
     assert_eq!(value["status"], "batch");
     assert_eq!(value["ok"], true);
@@ -279,22 +241,14 @@ fn usage_and_network_errors_are_structured() {
         "--dir",
         directory.path().to_str().unwrap(),
     ]);
-    assert_eq!(
-        output.status.code(),
-        Some(3),
-        "stderr: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert_eq!(output.status.code(), Some(3), "stderr: {}", String::from_utf8_lossy(&output.stderr));
     let value = json(&output);
     assert_eq!(value["ok"], false);
     // A dropped listener can produce either an immediate refusal or a
     // connect timeout depending on the OS/network stack; both are network
     // failures and must carry a structured error object.
     assert!(
-        matches!(
-            value["error"]["code"].as_str(),
-            Some("network_error" | "timeout")
-        ),
+        matches!(value["error"]["code"].as_str(), Some("network_error" | "timeout")),
         "unexpected network error: {value}"
     );
     assert!(!directory.path().join("none.bin").exists());
@@ -312,19 +266,9 @@ fn clean_removes_only_intermediate_artifacts() {
     fs::write(&part, b"partial").unwrap();
     fs::write(&state, b"{}").unwrap();
     fs::write(&state_tmp, b"{}").unwrap();
-    let output = run(&[
-        "--json",
-        "--clean",
-        &server.url("/clean.bin"),
-        "--dir",
-        directory.path().to_str().unwrap(),
-    ]);
-    assert_eq!(
-        output.status.code(),
-        Some(0),
-        "stderr: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let output =
+        run(&["--json", "--clean", &server.url("/clean.bin"), "--dir", directory.path().to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&output.stderr));
     let value = json(&output);
     assert_eq!(value["status"], "cleaned");
     assert_eq!(value["removed"].as_array().unwrap().len(), 3);

@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "name": "MTD 多线程下载",
+  "version": "2.1.0",
+  "description": "把浏览器的直接下载交给 MTD 多线程下载器，支持右键发送链接与图片。",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuAnX6zE/A6NFYM+7IiBGHF63xbfLNX8KPQ/JmezeTZx8Hj7cQG9ikORke/ZTRMAqN6YZLvpvI1jdRde5wPCoAfyqdhdB/xyRYDhflTwow4JzQkJIRGWnJpW2aHTxxlK4PjFZn24hN03lB7R0yFTZMznyWMI3cnEYq6Khx3N3A6rTOUXt39zlgKW9rrFIgwQuOGs7s50zHkM89NKR7Dezbyyf47Hs1h1PHxfHWPWejweQiz8Z4XrAntY0dwPs5YKi9GEIsYkmLw1u+6AlXWoKDB5a1T4dr/iRrO61QK6/XI1nKMYmka5cTrPUgPwDMbmlSCXSn7JymXxT98/TVjwmvwIDAQAB",
+  "permissions": [
+    "nativeMessaging",
+    "contextMenus",
+    "downloads",
+    "cookies",
+    "storage",
+    "activeTab"
+  ],
+  "host_permissions": ["<all_urls>"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "MTD 多线程下载",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "128": "icons/icon-128.png"
+  }
+}

@@ -2,7 +2,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AddTasksRequest,
+  Category,
   ProbeView,
+  Queue,
   Settings,
   TaskProgress,
   TaskRecord,
@@ -36,6 +38,19 @@ export const api = {
   openDirectory: (path: string) => invoke<void>("open_directory", { path }),
   clearCompleted: () => invoke<number>("clear_completed"),
   probeUrl: (url: string) => invoke<ProbeView>("probe_url", { url }),
+  listQueues: () => invoke<Queue[]>("list_queues"),
+  saveQueue: (queue: Queue) => invoke<Queue>("save_queue", { queue }),
+  moveQueue: (id: string, direction: "up" | "down") =>
+    invoke<void>("move_queue", { id, direction }),
+  deleteQueue: (id: string) => invoke<void>("delete_queue", { id }),
+  pauseQueue: (id: string) => invoke<void>("pause_queue", { id }),
+  resumeQueue: (id: string) => invoke<void>("resume_queue", { id }),
+  moveTask: (id: string, direction: "up" | "down") =>
+    invoke<void>("move_task", { id, direction }),
+  listCategories: () => invoke<Category[]>("list_categories"),
+  saveCategory: (category: Category) =>
+    invoke<Category>("save_category", { category }),
+  deleteCategory: (id: string) => invoke<void>("delete_category", { id }),
 };
 
 export async function subscribeToEvents(handlers: {
@@ -43,6 +58,9 @@ export async function subscribeToEvents(handlers: {
   removed: (id: string) => void;
   progress: (progress: TaskProgress) => void;
   toast: (message: string) => void;
+  queuesChanged: (queues: Queue[]) => void;
+  categoriesChanged: (categories: Category[]) => void;
+  clipboardLinks: (urls: string[]) => void;
 }): Promise<() => void> {
   const unlisteners: UnlistenFn[] = await Promise.all([
     listen<TaskRecord>("task-updated", (event) => handlers.updated(event.payload)),
@@ -54,6 +72,15 @@ export async function subscribeToEvents(handlers: {
     ),
     listen<{ message: string }>("app-toast", (event) =>
       handlers.toast(event.payload.message),
+    ),
+    listen<Queue[]>("queues-changed", (event) =>
+      handlers.queuesChanged(event.payload),
+    ),
+    listen<Category[]>("categories-changed", (event) =>
+      handlers.categoriesChanged(event.payload),
+    ),
+    listen<{ urls: string[] }>("clipboard-links", (event) =>
+      handlers.clipboardLinks(event.payload.urls),
     ),
   ]);
   return () => unlisteners.forEach((unlisten) => unlisten());

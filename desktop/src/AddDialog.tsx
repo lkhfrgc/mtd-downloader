@@ -4,10 +4,13 @@ import { api, messageOf } from "./api";
 import { formatBytes } from "./format";
 import { Icon } from "./icons";
 import { Modal } from "./Modal";
-import type { ConflictPolicy, ProbeView, Settings, TaskRecord } from "./types";
+import type { ConflictPolicy, ProbeView, Queue, Settings, TaskRecord } from "./types";
 
 interface Props {
   settings: Settings;
+  queues: Queue[];
+  defaultQueueId?: string;
+  initialUrls?: string;
   onClose: () => void;
   onAdded: (tasks: TaskRecord[]) => void;
   onToast: (message: string) => void;
@@ -22,9 +25,24 @@ function validHttpUrl(value: string): boolean {
   }
 }
 
-export function AddDialog({ settings, onClose, onAdded, onToast }: Props) {
-  const [urlsText, setUrlsText] = useState("");
+export function AddDialog({
+  settings,
+  queues,
+  defaultQueueId,
+  initialUrls = "",
+  onClose,
+  onAdded,
+  onToast,
+}: Props) {
+  const [urlsText, setUrlsText] = useState(initialUrls);
   const [directory, setDirectory] = useState(settings.downloadDir);
+  const [queueId, setQueueId] = useState(
+    queues.find((queue) => queue.id === defaultQueueId)?.id ??
+      queues.find((queue) => queue.id === "default")?.id ??
+      queues[0]?.id ??
+      "",
+  );
+  const [autoCategory, setAutoCategory] = useState(settings.autoSort);
   const [advanced, setAdvanced] = useState(false);
   const [connections, setConnections] = useState(settings.defaultConnections);
   const [adaptive, setAdaptive] = useState(settings.adaptive);
@@ -93,6 +111,8 @@ export function AddDialog({ settings, onClose, onAdded, onToast }: Props) {
         conflict,
         headers: headers.trim() ? headers : null,
         sha256: expectedSha || null,
+        queueId: queueId || null,
+        autoCategory,
       });
       onAdded(added);
       onToast(added.length === 1 ? "任务已加入队列" : `${added.length} 个任务已加入队列`);
@@ -192,6 +212,48 @@ export function AddDialog({ settings, onClose, onAdded, onToast }: Props) {
             {probeError && <span className="field-error">{probeError}</span>}
           </div>
         )}
+      </div>
+
+      <div className="field-group">
+        <div className="form-grid two">
+          <div className="field-group compact-group">
+            <label htmlFor="download-queue" className="field-label">
+              目标队列
+            </label>
+            <select
+              id="download-queue"
+              className="input select"
+              value={queueId}
+              onChange={(event) => {
+                const nextId = event.target.value;
+                setQueueId(nextId);
+                const selected = queues.find((queue) => queue.id === nextId);
+                if (selected?.directory) setDirectory(selected.directory);
+              }}
+            >
+              {queues.map((queue) => (
+                <option key={queue.id} value={queue.id}>
+                  {queue.name}
+                  {queue.paused ? "（已暂停）" : ""} · {queue.concurrency} 路
+                </option>
+              ))}
+            </select>
+          </div>
+          <label className="switch-row inline-switch add-category-toggle">
+            <input
+              type="checkbox"
+              checked={autoCategory}
+              onChange={(event) => setAutoCategory(event.target.checked)}
+            />
+            <span className="switch-track" aria-hidden="true">
+              <span className="switch-thumb" />
+            </span>
+            <span>
+              <strong>按类型自动归档</strong>
+              <small>下载前按扩展名切换分类文件夹</small>
+            </span>
+          </label>
+        </div>
       </div>
 
       <div className="field-group">

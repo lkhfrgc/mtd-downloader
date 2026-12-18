@@ -12,7 +12,7 @@ import {
 import { Icon } from "./icons";
 import type { TaskRecord } from "./types";
 
-export type TaskAction = "pause" | "resume" | "remove" | "open" | "reveal";
+export type TaskAction = "pause" | "resume" | "remove" | "open" | "reveal" | "up" | "down";
 
 const activeStatuses = new Set(["queued", "downloading", "pausing", "verifying", "finalizing"]);
 
@@ -20,6 +20,7 @@ export function TaskCard({
   task,
   expanded,
   busy,
+  canReorder = false,
   onToggle,
   onAction,
   onToast,
@@ -27,6 +28,7 @@ export function TaskCard({
   task: TaskRecord;
   expanded: boolean;
   busy: boolean;
+  canReorder?: boolean;
   onToggle: () => void;
   onAction: (action: TaskAction) => void;
   onToast: (message: string) => void;
@@ -37,6 +39,7 @@ export function TaskCard({
   const eta = formatEta(task);
   const isActive = activeStatuses.has(task.status);
   const isRunning = task.status === "downloading";
+  const isRetryWaiting = task.status === "queued" && Boolean(task.retryAt);
   const knownTotal = !!task.totalBytes && task.totalBytes > 0;
   const tone =
     task.status === "completed"
@@ -64,6 +67,8 @@ export function TaskCard({
   const primaryAction: TaskAction =
     task.status === "failed" ? "resume" : task.status === "paused" ? "resume" : "pause";
   const canPrimary = task.status !== "pausing" && (task.status !== "completed" || isActive);
+  const isReorderable =
+    task.status === "queued" || task.status === "paused" || task.status === "failed";
 
   return (
     <article
@@ -88,7 +93,7 @@ export function TaskCard({
               </span>
               <span className={`status-pill status-${task.status}`}>
                 <span className="status-dot" aria-hidden="true" />
-                {statusLabel[task.status] ?? task.status}
+                {isRetryWaiting ? "等待重试" : (statusLabel[task.status] ?? task.status)}
               </span>
             </span>
             <span className="task-meta-line">
@@ -105,7 +110,9 @@ export function TaskCard({
                     : isRunning && eta
                       ? `${eta} · ${task.activeConnections}/${task.connections} 连接`
                       : task.status === "queued"
-                        ? "等待可用的下载位"
+                        ? isRetryWaiting
+                          ? `等待自动重试（第 ${task.attempts} 次）`
+                          : "等待可用的下载位"
                         : task.status === "paused"
                           ? "进度已保存，可随时继续"
                           : task.status === "verifying" || task.status === "finalizing"
@@ -187,6 +194,30 @@ export function TaskCard({
               <Icon name="open" size={16} />
             </button>
           )}
+          {canReorder && isReorderable && (
+            <>
+              <button
+                type="button"
+                className="row-action"
+                onClick={() => onAction("up")}
+                disabled={busy}
+                aria-label="上移任务"
+                title="在队列中上移"
+              >
+                <Icon name="chevron" size={16} style={{ transform: "rotate(180deg)" }} />
+              </button>
+              <button
+                type="button"
+                className="row-action"
+                onClick={() => onAction("down")}
+                disabled={busy}
+                aria-label="下移任务"
+                title="在队列中下移"
+              >
+                <Icon name="chevron" size={16} />
+              </button>
+            </>
+          )}
           <button
             type="button"
             className="row-action"
@@ -260,7 +291,7 @@ export function TaskCard({
                 <code className="detail-value hash">{task.sha256}</code>
               </div>
             )}
-            {task.status === "failed" && task.error && (
+            {(task.status === "failed" || isRetryWaiting) && task.error && (
               <div className="detail-error span-two" role="alert">
                 <Icon name="warning" size={18} />
                 <div>

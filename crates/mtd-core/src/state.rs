@@ -123,10 +123,7 @@ impl StateFile {
 
     pub fn done_bytes(&self) -> u64 {
         if self.mode == "multi" {
-            self.segments
-                .iter()
-                .map(|segment| segment.done.min(segment.len()))
-                .sum()
+            self.segments.iter().map(|segment| segment.done.min(segment.len())).sum()
         } else {
             self.bytes
         }
@@ -207,11 +204,7 @@ pub fn remove_if_exists(path: &Path) -> Result<(), MtdError> {
 }
 
 /// Flush file data to disk, then atomically save the state snapshot.
-pub fn persist_checkpoint(
-    part_path: &Path,
-    state_path: &Path,
-    state: &StateFile,
-) -> Result<(), MtdError> {
+pub fn persist_checkpoint(part_path: &Path, state_path: &Path, state: &StateFile) -> Result<(), MtdError> {
     // Windows requires write access for FlushFileBuffers; a read-only handle
     // fails with ERROR_ACCESS_DENIED even though the data is already on disk.
     let file = OpenOptions::new()

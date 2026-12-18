@@ -1,6 +1,8 @@
 param(
     [Parameter(Mandatory = $true)]
     [string]$AppExe,
+    [string]$BridgeExe = "",
+    [string]$ExtensionDir = "",
     [string]$Output = ""
 )
 
@@ -18,9 +20,23 @@ function Get-RelativePath([string]$FromDirectory, [string]$ToPath) {
 }
 
 if (-not $Output) {
-    $Output = Join-Path $repo "dist\MTD-Setup-2.0.0-x64.exe"
+    $Output = Join-Path $repo "dist\MTD-Setup-2.1.0-x64.exe"
 }
 $resolvedExe = (Resolve-Path -LiteralPath $AppExe).Path
+if (-not $BridgeExe) {
+    $BridgeExe = Join-Path (Split-Path -Parent $resolvedExe) "mtd-bridge.exe"
+}
+if (-not (Test-Path -LiteralPath $BridgeExe)) {
+    throw "mtd-bridge.exe not found next to the desktop app. Build it first or pass -BridgeExe."
+}
+$resolvedBridge = (Resolve-Path -LiteralPath $BridgeExe).Path
+if (-not $ExtensionDir) {
+    $ExtensionDir = Join-Path $repo "extension"
+}
+if (-not (Test-Path -LiteralPath (Join-Path $ExtensionDir "manifest.json"))) {
+    throw "The browser extension directory is missing manifest.json."
+}
+$resolvedExtension = (Resolve-Path -LiteralPath $ExtensionDir).Path
 
 $candidates = @()
 if ($env:MTD_MAKENSIS) { $candidates += $env:MTD_MAKENSIS }
@@ -49,11 +65,13 @@ $resolvedOut = Join-Path (Resolve-Path -LiteralPath $outDir).Path (Split-Path -L
 # them using the process's legacy code page; relative paths keep a workspace
 # whose ancestors contain non-ASCII characters from being mangled.
 $relativeExe = Get-RelativePath $here $resolvedExe
+$relativeBridge = Get-RelativePath $here $resolvedBridge
+$relativeExtension = Get-RelativePath $here $resolvedExtension
 $relativeOut = Get-RelativePath $here $resolvedOut
 
 Push-Location $here
 try {
-    & $makensis "/INPUTCHARSET" "UTF8" "/DAPP_EXE=$relativeExe" "/DOUTFILE=$relativeOut" "installer.nsi"
+    & $makensis "/INPUTCHARSET" "UTF8" "/DAPP_EXE=$relativeExe" "/DBRIDGE_EXE=$relativeBridge" "/DEXTENSION_DIR=$relativeExtension" "/DOUTFILE=$relativeOut" "installer.nsi"
     if ($LASTEXITCODE -ne 0) {
         throw "makensis failed with exit code $LASTEXITCODE"
     }

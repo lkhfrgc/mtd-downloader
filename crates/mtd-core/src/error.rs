@@ -21,11 +21,7 @@ impl MtdError {
         Self { code: code.into(), message: message.into(), hint: None }
     }
 
-    pub fn hinted(
-        code: impl Into<String>,
-        message: impl Into<String>,
-        hint: impl Into<String>,
-    ) -> Self {
+    pub fn hinted(code: impl Into<String>, message: impl Into<String>, hint: impl Into<String>) -> Self {
         Self { code: code.into(), message: message.into(), hint: Some(hint.into()) }
     }
 
@@ -38,11 +34,7 @@ impl MtdError {
     }
 
     pub fn info(&self) -> ErrorInfo {
-        ErrorInfo {
-            code: self.code.clone(),
-            message: self.message.clone(),
-            hint: self.hint.clone(),
-        }
+        ErrorInfo { code: self.code.clone(), message: self.message.clone(), hint: self.hint.clone() }
     }
 
     pub fn exit_code(&self) -> i32 {
@@ -85,10 +77,6 @@ pub(crate) fn reqwest_error(context: &str, error: reqwest::Error) -> MtdError {
     };
     let detail = format!("{context}: {error}");
     let lower = detail.to_lowercase();
-    let code = if lower.contains("certificate") || lower.contains("tls") {
-        "tls_error"
-    } else {
-        code
-    };
+    let code = if lower.contains("certificate") || lower.contains("tls") { "tls_error" } else { code };
     MtdError::new(code, detail)
 }

@@ -1,0 +1,14 @@
+[package]
+name = "mtd-bridge"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Native messaging bridge between the MTD browser extension and desktop app"
+
+[[bin]]
+name = "mtd-bridge"
+path = "src/main.rs"
+
+[dependencies]
+serde_json.workspace = true

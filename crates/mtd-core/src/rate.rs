@@ -22,11 +22,7 @@ impl RateLimiter {
     pub fn new(bytes_per_second: u64) -> Self {
         Self {
             rate: AtomicU64::new(bytes_per_second),
-            bucket: Mutex::new(Bucket {
-                tokens: 0.0,
-                last: Instant::now(),
-                initialized: false,
-            }),
+            bucket: Mutex::new(Bucket { tokens: 0.0, last: Instant::now(), initialized: false }),
         }
     }
 

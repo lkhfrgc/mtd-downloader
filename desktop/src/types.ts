@@ -40,6 +40,13 @@ export interface TaskRecord {
   updatedAt: string;
   completedAt?: string | null;
   resumedFromBytes?: number;
+  queueId: string;
+  position: number;
+  autoCategory: boolean;
+  categoryId?: string | null;
+  pauseReason?: string | null;
+  attempts: number;
+  retryAt?: string | null;
 }
 
 export interface TaskProgress {
@@ -61,6 +68,12 @@ export interface Settings {
   notifications: boolean;
   defaultConflict: ConflictPolicy;
   autoResume: boolean;
+  autoSort: boolean;
+  clipboardWatch: boolean;
+  browserCapture: boolean;
+  retryEnabled: boolean;
+  retryMaxAttempts: number;
+  retryBaseDelaySecs: number;
 }
 
 export interface AddTasksRequest {
@@ -73,6 +86,8 @@ export interface AddTasksRequest {
   conflict?: ConflictPolicy | null;
   headers?: string | null;
   sha256?: string | null;
+  queueId?: string | null;
+  autoCategory?: boolean | null;
 }
 
 export interface ProbeView {
@@ -85,3 +100,26 @@ export interface ProbeView {
 }
 
 export type View = "all" | "active" | "paused" | "completed" | "failed";
+
+export type CompletionAction = "none" | "open_file" | "open_folder";
+
+export interface Queue {
+  id: string;
+  name: string;
+  sortOrder: number;
+  concurrency: number;
+  paused: boolean;
+  scheduleEnabled: boolean;
+  scheduleStartMinute: number;
+  scheduleEndMinute: number;
+  scheduleDays: number[];
+  completionAction: CompletionAction;
+  directory?: string | null;
+}
+
+export interface Category {
+  id: string;
+  name: string;
+  directory: string;
+  extensions: string[];
+}

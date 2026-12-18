@@ -10,11 +10,8 @@ pub fn save_headers(task_id: &str, headers: &[(String, String)]) -> Result<(), S
     if headers.is_empty() {
         return Ok(());
     }
-    let payload = serde_json::to_string(headers)
-        .map_err(|error| format!("无法序列化请求头：{error}"))?;
-    entry(task_id)?
-        .set_password(&payload)
-        .map_err(|error| format!("无法把请求头保存到系统凭据库：{error}"))
+    let payload = serde_json::to_string(headers).map_err(|error| format!("无法序列化请求头：{error}"))?;
+    entry(task_id)?.set_password(&payload).map_err(|error| format!("无法把请求头保存到系统凭据库：{error}"))
 }
 
 pub fn load_headers(task_id: &str) -> Result<Option<Vec<(String, String)>>, String> {
@@ -54,10 +51,7 @@ pub fn parse_header_text(text: &str) -> Result<Vec<(String, String)>, String> {
         let name = name.trim();
         let value = value.trim();
         if name.is_empty()
-            || !name.bytes().all(|byte| {
-                byte.is_ascii_alphanumeric()
-                    || b"!#$%&'*+-.^_`|~".contains(&byte)
-            })
+            || !name.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte))
         {
             return Err(format!("请求头第 {} 行的名称不是合法的 HTTP 头名称。", index + 1));
         }
@@ -78,10 +72,7 @@ mod tests {
         let parsed = parse_header_text("Cookie: a=b\n\nX-Test: 1\n# comment").unwrap();
         assert_eq!(
             parsed,
-            vec![
-                ("Cookie".to_string(), "a=b".to_string()),
-                ("X-Test".to_string(), "1".to_string())
-            ]
+            vec![("Cookie".to_string(), "a=b".to_string()), ("X-Test".to_string(), "1".to_string())]
         );
         assert!(parse_header_text("Broken line").is_err());
         assert!(parse_header_text("Bad Name: value").is_err());

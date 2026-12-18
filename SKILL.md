@@ -159,6 +159,15 @@ removed.
 
 The user-facing app is an independent Tauri window, not a browser tab or local website.
 It shares this Rust engine and supports a persistent queue, per-task pause/continue,
-search/filter, tray, global limit and settings. Use the CLI for automation; don't launch
-the GUI just to perform an agent download, and never start a browser for it. On this
-machine the installed app is launched from the Start Menu entry “MTD 多线程下载器”.
+search/filter, tray, global limit and settings. MTD 2.1 adds multiple queues with
+independent concurrency and local-time schedules, automatic retry with backoff,
+extension-based file categories, clipboard URL detection, manual queue reordering and
+an optional Edge/Chrome takeover extension backed by `mtd-bridge.exe`. The CLI remains
+the supported automation interface; it does not use the desktop queue database.
+
+Use the CLI for automation; don't launch the GUI just to perform an agent download, and
+never start a browser for it. On this machine the installed app is launched from the
+Start Menu entry “MTD 多线程下载器”. The desktop settings, queues, categories and task
+history live in `%LOCALAPPDATA%\MultithreadDownload`; the installed extension and native
+host live under `%LOCALAPPDATA%\Programs\MTD`. See `<skill_dir>\references\troubleshooting.md`
+for browser takeover, queue scheduling and upgrade checks.

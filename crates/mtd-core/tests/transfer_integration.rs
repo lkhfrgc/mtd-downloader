@@ -4,9 +4,7 @@
 //! path rather than a mock. Each response carries `Connection: close`, which
 //! keeps the fixture simple enough to audit.
 
-use mtd_core::{
-    spawn_download, ConflictPolicy, DownloadEvent, DownloadSpec, RunOptions,
-};
+use mtd_core::{spawn_download, ConflictPolicy, DownloadEvent, DownloadSpec, RunOptions};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
@@ -42,11 +40,7 @@ impl Request {
         if total == 0 || start >= total {
             return None;
         }
-        let end = if end.is_empty() {
-            total - 1
-        } else {
-            end.parse::<u64>().ok()?.min(total - 1)
-        };
+        let end = if end.is_empty() { total - 1 } else { end.parse::<u64>().ok()?.min(total - 1) };
         (end >= start).then_some((start, end))
     }
 }
@@ -97,12 +91,7 @@ impl TestServer {
                 }
             })
         };
-        Self {
-            addr,
-            stop,
-            join: Some(join),
-            requests,
-        }
+        Self { addr, stop, join: Some(join), requests }
     }
 
     fn url(&self, path: &str) -> String {
@@ -150,11 +139,7 @@ fn read_request(stream: &mut TcpStream) -> Option<Request> {
             headers.insert(name.trim().to_ascii_lowercase(), value.trim().to_string());
         }
     }
-    Some(Request {
-        method,
-        path,
-        headers,
-    })
+    Some(Request { method, path, headers })
 }
 
 fn common_headers(content_length: u64, range: Option<(u64, u64)>, total: u64) -> String {
@@ -246,10 +231,7 @@ fn assert_no_intermediate_state(target: &Path) {
     };
     assert!(!with_suffix(".part").exists(), "part file was not cleaned");
     assert!(!with_suffix(".part.json").exists(), "state file was not cleaned");
-    assert!(
-        !with_suffix(".part.json.tmp").exists(),
-        "state temp file was not cleaned"
-    );
+    assert!(!with_suffix(".part.json.tmp").exists(), "state temp file was not cleaned");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -277,9 +259,7 @@ async fn parallel_ranges_produce_exact_bytes_and_digest() {
             }
         }
     });
-    let result = timeout(Duration::from_secs(20), handle.wait())
-        .await
-        .expect("download timed out");
+    let result = timeout(Duration::from_secs(20), handle.wait()).await.expect("download timed out");
     progress_task.abort();
     assert!(result.ok, "download failed: {:?}", result.error);
     assert_eq!(result.bytes, data.len() as u64);
@@ -341,14 +321,9 @@ async fn pause_then_legacy_state_resumes_to_the_same_file() {
     fs::write(&state_path, serde_json::to_vec_pretty(&state).unwrap()).unwrap();
 
     let second = spawn_download(spec, RunOptions::default()).wait();
-    let result = timeout(Duration::from_secs(30), second)
-        .await
-        .expect("resume timed out");
+    let result = timeout(Duration::from_secs(30), second).await.expect("resume timed out");
     assert!(result.ok, "resume failed: {:?}", result.error);
-    assert!(
-        result.resumed_from_bytes > 0,
-        "expected the v1 checkpoint to contribute bytes"
-    );
+    assert!(result.resumed_from_bytes > 0, "expected the v1 checkpoint to contribute bytes");
     assert_eq!(result.bytes, data.len() as u64);
     assert_eq!(fs::read(&target).unwrap(), *data);
     assert_eq!(result.sha256.as_deref(), Some(sha256_hex(&data).as_str()));
@@ -396,17 +371,11 @@ async fn rename_conflict_resumes_its_own_checkpoint_without_renaming() {
 
     // This is the desktop task-manager path: the saved name is passed again
     // with the Rename policy. The task's own .part is not a competing file.
-    let result = timeout(
-        Duration::from_secs(30),
-        spawn_download(spec, RunOptions::default()).wait(),
-    )
-    .await
-    .expect("resume timed out");
+    let result = timeout(Duration::from_secs(30), spawn_download(spec, RunOptions::default()).wait())
+        .await
+        .expect("resume timed out");
     assert!(result.ok, "resume failed: {:?}", result.error);
-    assert!(
-        result.resumed_from_bytes > 0,
-        "expected the existing checkpoint to be reused"
-    );
+    assert!(result.resumed_from_bytes > 0, "expected the existing checkpoint to be reused");
     assert_eq!(result.resumed_from_bytes, paused.bytes);
     assert_eq!(result.path.as_deref(), target.to_str());
     assert!(!final_path(&directory, "resume-rename (1).bin").exists());
@@ -424,12 +393,9 @@ async fn server_without_ranges_falls_back_to_one_stream() {
     let directory = tempfile::tempdir().unwrap();
     let mut spec = spec_for(&server.url("/plain.bin"), &directory);
     spec.adaptive = true;
-    let result = timeout(
-        Duration::from_secs(20),
-        spawn_download(spec, RunOptions::default()).wait(),
-    )
-    .await
-    .expect("single stream timed out");
+    let result = timeout(Duration::from_secs(20), spawn_download(spec, RunOptions::default()).wait())
+        .await
+        .expect("single stream timed out");
     assert!(result.ok, "single-stream fallback failed: {:?}", result.error);
     assert_eq!(result.range_supported, Some(false));
     assert!(result.connections <= 1, "single stream reported many connections");
@@ -468,12 +434,9 @@ async fn a_truncated_body_is_retried_and_then_completed() {
     let mut spec = spec_for(&server.url("/flaky.bin"), &directory);
     spec.no_range = true;
     spec.retries = 4;
-    let result = timeout(
-        Duration::from_secs(25),
-        spawn_download(spec, RunOptions::default()).wait(),
-    )
-    .await
-    .expect("retry timed out");
+    let result = timeout(Duration::from_secs(25), spawn_download(spec, RunOptions::default()).wait())
+        .await
+        .expect("retry timed out");
     assert!(result.ok, "retry did not recover: {:?}", result.error);
     assert_eq!(fs::read(final_path(&directory, "flaky.bin")).unwrap(), *data);
     assert!(first_truncated.load(Ordering::SeqCst));
@@ -490,12 +453,9 @@ async fn digest_mismatch_never_publishes_the_final_file() {
     let directory = tempfile::tempdir().unwrap();
     let mut spec = spec_for(&server.url("/wrong.bin"), &directory);
     spec.expected_sha256 = Some("0".repeat(64));
-    let result = timeout(
-        Duration::from_secs(20),
-        spawn_download(spec, RunOptions::default()).wait(),
-    )
-    .await
-    .expect("verification timed out");
+    let result = timeout(Duration::from_secs(20), spawn_download(spec, RunOptions::default()).wait())
+        .await
+        .expect("verification timed out");
     assert!(!result.ok);
     let error = result.error.expect("verification error details");
     assert_eq!(error.code, "verification_failed");
@@ -528,17 +488,11 @@ async fn second_writer_gets_locked_while_the_first_holds_the_target() {
         }
     }
 
-    let second = timeout(
-        Duration::from_secs(20),
-        spawn_download(spec, RunOptions::default()).wait(),
-    )
-    .await
-    .expect("second writer timed out");
+    let second = timeout(Duration::from_secs(20), spawn_download(spec, RunOptions::default()).wait())
+        .await
+        .expect("second writer timed out");
     assert!(!second.ok);
-    assert_eq!(
-        second.error.as_ref().map(|error| error.code.as_str()),
-        Some("locked")
-    );
+    assert_eq!(second.error.as_ref().map(|error| error.code.as_str()), Some("locked"));
     assert_eq!(second.bytes, 0);
 
     first_control.pause();

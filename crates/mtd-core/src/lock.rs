@@ -13,9 +13,7 @@ pub fn data_root() -> PathBuf {
             return PathBuf::from(value);
         }
     }
-    dirs::data_local_dir()
-        .unwrap_or_else(std::env::temp_dir)
-        .join("MultithreadDownload")
+    dirs::data_local_dir().unwrap_or_else(std::env::temp_dir).join("MultithreadDownload")
 }
 
 fn normalized_target_key(final_path: &Path) -> String {

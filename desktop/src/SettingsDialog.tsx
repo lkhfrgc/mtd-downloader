@@ -1,17 +1,22 @@
 import { useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, messageOf } from "./api";
+import { CategoryDialog } from "./CategoryDialog";
 import { Icon } from "./icons";
 import { Modal } from "./Modal";
-import type { ConflictPolicy, Settings } from "./types";
+import type { Category, ConflictPolicy, Settings } from "./types";
 
 export function SettingsDialog({
   settings,
   onClose,
   onSaved,
   onToast,
+  categories,
+  onCategoriesChanged,
 }: {
   settings: Settings;
+  categories: Category[];
+  onCategoriesChanged: (categories: Category[]) => void;
   onClose: () => void;
   onSaved: (settings: Settings) => void;
   onToast: (message: string) => void;
@@ -27,6 +32,13 @@ export function SettingsDialog({
   const [notifications, setNotifications] = useState(settings.notifications);
   const [autoResume, setAutoResume] = useState(settings.autoResume);
   const [conflict, setConflict] = useState<ConflictPolicy>(settings.defaultConflict);
+  const [autoSort, setAutoSort] = useState(settings.autoSort);
+  const [clipboardWatch, setClipboardWatch] = useState(settings.clipboardWatch);
+  const [browserCapture, setBrowserCapture] = useState(settings.browserCapture);
+  const [retryEnabled, setRetryEnabled] = useState(settings.retryEnabled);
+  const [retryMaxAttempts, setRetryMaxAttempts] = useState(settings.retryMaxAttempts);
+  const [retryBaseDelaySecs, setRetryBaseDelaySecs] = useState(settings.retryBaseDelaySecs);
+  const [categoryOpen, setCategoryOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -60,6 +72,12 @@ export function SettingsDialog({
         notifications,
         defaultConflict: conflict,
         autoResume,
+        autoSort,
+        clipboardWatch,
+        browserCapture,
+        retryEnabled,
+        retryMaxAttempts: Math.max(1, Math.min(10, retryMaxAttempts)),
+        retryBaseDelaySecs: Math.max(1, Math.min(300, retryBaseDelaySecs)),
       });
       onSaved(updated);
       onToast("设置已保存");
@@ -70,6 +88,17 @@ export function SettingsDialog({
       setSaving(false);
     }
   };
+
+  if (categoryOpen) {
+    return (
+      <CategoryDialog
+        categories={categories}
+        onCategoriesChanged={onCategoriesChanged}
+        onClose={() => setCategoryOpen(false)}
+        onToast={onToast}
+      />
+    );
+  }
 
   return (
     <Modal
@@ -182,6 +211,92 @@ export function SettingsDialog({
               onChange={setAdaptive}
               title="默认自适应分段"
               hint="新任务默认启用慢段拆分"
+            />
+          </div>
+        </div>
+      </div>
+
+      <div className="settings-section">
+        <h3>自动化与重试</h3>
+        <div className="settings-toggles">
+          <Toggle
+            checked={autoSort}
+            onChange={setAutoSort}
+            title="新任务按类型自动归档"
+            hint="按扩展名切换保存文件夹；新建下载时仍可单独关闭"
+          />
+          <Toggle
+            checked={clipboardWatch}
+            onChange={setClipboardWatch}
+            title="监听剪贴板里的下载链接"
+            hint="窗口在后台时也会检测单条 http(s) 链接，连续复制不会反复弹出"
+          />
+          <Toggle
+            checked={browserCapture}
+            onChange={setBrowserCapture}
+            title="接收浏览器扩展交来的下载"
+            hint="Edge / Chrome 扩展通过本机回环地址交给桌面应用，不经过网络服务"
+          />
+        </div>
+        <div className="settings-action-row">
+          <div>
+            <strong>自动分类规则</strong>
+            <small>
+              {categories.length > 0
+                ? `已配置 ${categories.length} 个分类：${categories.map((category) => category.name).join("、")}`
+                : "还没有分类；新建分类后，新任务会按扩展名自动选择文件夹"}
+            </small>
+          </div>
+          <button
+            type="button"
+            className="button secondary compact"
+            onClick={() => setCategoryOpen(true)}
+          >
+            <Icon name="folder" size={15} />
+            管理分类规则
+          </button>
+        </div>
+        <div className="form-grid thirds settings-retry">
+          <div className="field-group compact-group setting-toggle-pair">
+            <Toggle
+              checked={retryEnabled}
+              onChange={setRetryEnabled}
+              title="失败后自动重试"
+              hint="可恢复的网络错误和 5xx，指数退避"
+            />
+          </div>
+          <div className="field-group compact-group">
+            <label htmlFor="settings-retry-attempts" className="field-label">
+              最多自动重试 <span>次</span>
+            </label>
+            <input
+              id="settings-retry-attempts"
+              className="input"
+              type="number"
+              min={1}
+              max={10}
+              value={retryMaxAttempts}
+              onChange={(event) =>
+                setRetryMaxAttempts(Math.max(1, Math.min(10, Number(event.target.value) || 1)))
+              }
+            />
+          </div>
+          <div className="field-group compact-group">
+            <label htmlFor="settings-retry-delay" className="field-label">
+              首次等待 <span>秒，之后逐次翻倍</span>
+            </label>
+            <input
+              id="settings-retry-delay"
+              className="input"
+              type="number"
+              min={1}
+              max={300}
+              value={retryBaseDelaySecs}
+              onChange={(event) =>
+                setRetryBaseDelaySecs(
+                  Math.max(1, Math.min(300, Number(event.target.value) || 1)),
+                )
+              }
             />
           </div>
         </div>

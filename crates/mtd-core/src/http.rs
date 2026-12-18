@@ -29,7 +29,8 @@ fn is_local_host(url: &Url) -> bool {
 }
 
 pub(crate) fn build_client(spec: &DownloadSpec, url: &Url) -> Result<Client, MtdError> {
-    let timeout_secs = if spec.timeout_secs.is_finite() { spec.timeout_secs.clamp(1.0, 600.0) } else { 30.0 };
+    let timeout_secs =
+        if spec.timeout_secs.is_finite() { spec.timeout_secs.clamp(1.0, 600.0) } else { 30.0 };
     let mut builder = Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs_f64(timeout_secs.min(30.0)))
@@ -59,11 +60,15 @@ fn build_headers(spec: &DownloadSpec) -> Result<HeaderMap, MtdError> {
         headers.insert(parsed_name, parsed_value);
     }
     let agent = spec.user_agent.as_deref().unwrap_or(user_agent_default());
-    headers.insert(USER_AGENT, HeaderValue::from_str(agent).map_err(|error| MtdError::usage(error.to_string()))?);
+    headers.insert(
+        USER_AGENT,
+        HeaderValue::from_str(agent).map_err(|error| MtdError::usage(error.to_string()))?,
+    );
     if let Some(referer) = spec.referer.as_deref().filter(|value| !value.trim().is_empty()) {
         headers.insert(
             REFERER,
-            HeaderValue::from_str(referer.trim()).map_err(|error| MtdError::usage(format!("invalid referer: {error}")))?,
+            HeaderValue::from_str(referer.trim())
+                .map_err(|error| MtdError::usage(format!("invalid referer: {error}")))?,
         );
     }
     // Byte offsets only mean the original representation. If a server encodes
@@ -114,12 +119,16 @@ pub(crate) async fn get_followed(
             if hop == 10 {
                 return Err(MtdError::new("http_error", "too many redirects (more than 10)"));
             }
-            let Some(location) = response.headers().get(LOCATION).and_then(|value| value.to_str().ok()) else {
-                return Err(MtdError::new("http_error", format!("redirect {} has no Location header", response.status())));
+            let Some(location) = response.headers().get(LOCATION).and_then(|value| value.to_str().ok())
+            else {
+                return Err(MtdError::new(
+                    "http_error",
+                    format!("redirect {} has no Location header", response.status()),
+                ));
             };
-            let next = current
-                .join(location)
-                .map_err(|error| MtdError::new("http_error", format!("invalid redirect location: {error}")))?;
+            let next = current.join(location).map_err(|error| {
+                MtdError::new("http_error", format!("invalid redirect location: {error}"))
+            })?;
             let next = normalize_url(next.as_str())?;
             if !same_origin(&current, &next) {
                 strip_sensitive(&mut headers);
@@ -155,7 +164,9 @@ pub(crate) fn retry_after_secs(headers: &HeaderMap) -> Option<f64> {
 pub(crate) fn status_error(response: &Response) -> MtdError {
     let status = response.status();
     let mut message = format!("HTTP {} {}", status.as_u16(), status.canonical_reason().unwrap_or(""));
-    if let Some(server) = response.headers().get(reqwest::header::SERVER).and_then(|value| value.to_str().ok()) {
+    if let Some(server) =
+        response.headers().get(reqwest::header::SERVER).and_then(|value| value.to_str().ok())
+    {
         message.push_str(&format!(" (server: {server})"));
     }
     match status {
@@ -183,11 +194,7 @@ pub(crate) fn parse_content_range(value: &str) -> Option<(Option<u64>, Option<u6
     let value = value.trim();
     let rest = value.strip_prefix("bytes ")?;
     let (range, total) = rest.split_once('/')?;
-    let total = if total.trim() == "*" {
-        None
-    } else {
-        Some(total.trim().parse::<u64>().ok()?)
-    };
+    let total = if total.trim() == "*" { None } else { Some(total.trim().parse::<u64>().ok()?) };
     if range.trim() == "*" {
         return Some((None, None, total));
     }
@@ -208,7 +215,13 @@ pub(crate) fn has_unsupported_encoding(response: &Response) -> bool {
 }
 
 fn header_string(response: &Response, name: HeaderName) -> Option<String> {
-    response.headers().get(name).and_then(|value| value.to_str().ok()).map(str::trim).filter(|value| !value.is_empty()).map(str::to_string)
+    response
+        .headers()
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
 }
 
 fn sleep_before_retry(attempt: u32, retry_after: Option<f64>) {
@@ -259,7 +272,8 @@ pub(crate) async fn probe_inner(spec: &DownloadSpec) -> Result<(ProbeResult, Htt
                 }
                 let etag = header_string(&followed.response, reqwest::header::ETAG);
                 let last_modified = header_string(&followed.response, reqwest::header::LAST_MODIFIED);
-                let content_disposition = header_string(&followed.response, reqwest::header::CONTENT_DISPOSITION);
+                let content_disposition =
+                    header_string(&followed.response, reqwest::header::CONTENT_DISPOSITION);
                 let content_type = header_string(&followed.response, reqwest::header::CONTENT_TYPE);
                 let content_length = followed
                     .response
@@ -302,7 +316,11 @@ pub(crate) async fn probe_inner(spec: &DownloadSpec) -> Result<(ProbeResult, Htt
                     (false, content_length)
                 };
 
-                let chosen = choose_filename(spec.file_name.as_deref(), content_disposition.as_deref(), &followed.final_url);
+                let chosen = choose_filename(
+                    spec.file_name.as_deref(),
+                    content_disposition.as_deref(),
+                    &followed.final_url,
+                );
                 let warnings = vec![format!(
                     "{} request{} finalized at {}",
                     followed.response.status().as_u16(),

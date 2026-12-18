@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="stylesheet" href="popup.css" />
+    <title>MTD 多线程下载</title>
+  </head>
+  <body>
+    <header>
+      <div class="mark"><img src="icons/icon-32.png" alt="" /></div>
+      <div>
+        <h1>MTD 多线程下载</h1>
+        <p>把浏览器的下载交给 MTD</p>
+      </div>
+    </header>
+    <main>
+      <div class="status">
+        <span id="statusDot" class="dot"></span>
+        <span id="statusText">正在连接 MTD…</span>
+      </div>
+      <button id="downloadPage" class="primary">下载当前页面链接</button>
+      <div id="feedback" class="feedback" role="status" aria-live="polite"></div>
+      <label class="toggle-row">
+        <span>
+          <strong>自动接管浏览器下载</strong>
+          <small>浏览器发起下载时转交 MTD；MTD 未运行时保持原样。</small>
+        </span>
+        <input id="autoTakeover" type="checkbox" />
+      </label>
+      <label class="toggle-row">
+        <span>
+          <strong>传递登录 Cookie</strong>
+          <small>仅发送给本机 MTD，用于需要登录的直接下载。</small>
+        </span>
+        <input id="sendCookies" type="checkbox" />
+      </label>
+      <p class="hint">也可以右键链接、图片或媒体，选择“使用 MTD 下载”。</p>
+    </main>
+    <footer><a href="https://github.com/" target="_blank" rel="noreferrer" hidden>帮助</a></footer>
+    <script src="popup.js"></script>
+  </body>
+</html>

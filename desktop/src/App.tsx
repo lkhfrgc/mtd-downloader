@@ -2,16 +2,24 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, messageOf, subscribeToEvents } from "./api";
 import { AddDialog } from "./AddDialog";
+import { QueueDialog } from "./QueueDialog";
 import { formatBytes, formatPercent, formatSpeed } from "./format";
 import { Icon, type IconName } from "./icons";
 import { Modal } from "./Modal";
 import { SettingsDialog } from "./SettingsDialog";
 import { TaskCard, type TaskAction } from "./TaskCard";
-import type { Settings, TaskProgress, TaskRecord, View } from "./types";
+import type {
+  Category,
+  Queue,
+  Settings,
+  TaskProgress,
+  TaskRecord,
+  View,
+} from "./types";
 
 const filters: { id: View; label: string }[] = [
   { id: "all", label: "全部任务" },
-  { id: "active", label: "下载中" },
+  { id: "active", label: "进行中" },
   { id: "paused", label: "已暂停" },
   { id: "completed", label: "已完成" },
   { id: "failed", label: "失败" },
@@ -19,7 +27,7 @@ const filters: { id: View; label: string }[] = [
 
 const viewTitles: Record<View, string> = {
   all: "全部任务",
-  active: "正在下载",
+  active: "进行中的任务",
   paused: "已暂停",
   completed: "已完成",
   failed: "下载失败",
@@ -32,7 +40,7 @@ const emptyCopy: Record<View, { title: string; body: string; icon: IconName }> =
     icon: "download",
   },
   active: {
-    title: "当前没有正在下载的任务",
+    title: "当前没有进行中的任务",
     body: "新建一个下载，或继续已暂停的任务。",
     icon: "active",
   },
@@ -70,17 +78,22 @@ function inView(task: TaskRecord, view: View): boolean {
 export default function App() {
   const [tasks, setTasks] = useState<TaskRecord[]>([]);
   const [settings, setSettings] = useState<Settings | null>(null);
+  const [queues, setQueues] = useState<Queue[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
   const [progress, setProgress] = useState<Record<string, TaskProgress>>({});
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [view, setView] = useState<View>("all");
   const [query, setQuery] = useState("");
-  const [sort, setSort] = useState<"newest" | "name" | "progress">("newest");
+  const [sort, setSort] = useState<"newest" | "queue" | "name" | "progress">("newest");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<Set<string>>(new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
+  const [addSeed, setAddSeed] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [queuesOpen, setQueuesOpen] = useState(false);
+  const [queueFilter, setQueueFilter] = useState("all");
   const [removeTarget, setRemoveTarget] = useState<TaskRecord | null>(null);
   const [removePartial, setRemovePartial] = useState(false);
   const [removePending, setRemovePending] = useState(false);
@@ -88,12 +101,24 @@ export default function App() {
   const [maximized, setMaximized] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const toastId = useRef(0);
+  const modalOpenRef = useRef(false);
+  const openAddRef = useRef<(seed?: string) => void>(() => undefined);
   const appWindow = useMemo(() => getCurrentWindow(), []);
 
   const showToast = useCallback((message: string) => {
     toastId.current += 1;
     setToast({ id: toastId.current, message });
   }, []);
+
+  const openAdd = useCallback((seed = "") => {
+    setAddSeed(seed);
+    setAddOpen(true);
+  }, []);
+
+  useEffect(() => {
+    modalOpenRef.current = addOpen || settingsOpen || queuesOpen || removeTarget !== null;
+    openAddRef.current = openAdd;
+  }, [addOpen, settingsOpen, queuesOpen, removeTarget, openAdd]);
 
   useEffect(() => {
     let disposed = false;
@@ -124,12 +149,16 @@ export default function App() {
     setLoading(true);
     setLoadError(null);
     try {
-      const [nextTasks, nextSettings] = await Promise.all([
+      const [nextTasks, nextSettings, nextQueues, nextCategories] = await Promise.all([
         api.listTasks(),
         api.getSettings(),
+        api.listQueues(),
+        api.listCategories(),
       ]);
       setTasks(nextTasks);
       setSettings(nextSettings);
+      setQueues(nextQueues);
+      setCategories(nextCategories);
     } catch (failure) {
       setLoadError(messageOf(failure));
     } finally {
@@ -182,6 +211,21 @@ export default function App() {
           toast: (message) => {
             if (!disposed) showToast(message);
           },
+          queuesChanged: (nextQueues) => {
+            if (!disposed) setQueues(nextQueues);
+          },
+          categoriesChanged: (nextCategories) => {
+            if (!disposed) setCategories(nextCategories);
+          },
+          clipboardLinks: (urls) => {
+            if (disposed) return;
+            if (modalOpenRef.current) {
+              showToast("剪贴板中有下载链接；关闭当前窗口后可按 Ctrl+N 粘贴。");
+              return;
+            }
+            openAddRef.current(urls.join("\n"));
+            showToast("从剪贴板发现下载链接，已填入新建窗口");
+          },
         });
         if (disposed) {
           stop();
@@ -210,18 +254,24 @@ export default function App() {
       const mod = event.ctrlKey || event.metaKey;
       if (!mod) return;
       const key = event.key.toLowerCase();
-      if (key === "n" && !addOpen && !settingsOpen && !removeTarget) {
+      if (key === "n" && !addOpen && !settingsOpen && !queuesOpen && !removeTarget) {
         event.preventDefault();
-        setAddOpen(true);
+        openAdd("");
       }
-      if (key === "f" && !addOpen && !settingsOpen && !removeTarget) {
+      if (key === "f" && !addOpen && !settingsOpen && !queuesOpen && !removeTarget) {
         event.preventDefault();
         searchRef.current?.focus();
       }
     };
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
-  }, [addOpen, settingsOpen, removeTarget]);
+  }, [addOpen, settingsOpen, queuesOpen, removeTarget, openAdd]);
+
+  useEffect(() => {
+    if (queueFilter !== "all" && !queues.some((queue) => queue.id === queueFilter)) {
+      setQueueFilter("all");
+    }
+  }, [queues, queueFilter]);
 
   const displayedTasks = useMemo(
     () =>
@@ -239,34 +289,42 @@ export default function App() {
     [tasks, progress],
   );
 
+  const scopedTasks = useMemo(
+    () =>
+      queueFilter === "all"
+        ? displayedTasks
+        : displayedTasks.filter((task) => task.queueId === queueFilter),
+    [displayedTasks, queueFilter],
+  );
+
   const counts = useMemo(() => {
     const result: Record<View, number> = {
-      all: displayedTasks.length,
+      all: scopedTasks.length,
       active: 0,
       paused: 0,
       completed: 0,
       failed: 0,
     };
-    for (const task of displayedTasks) {
+    for (const task of scopedTasks) {
       if (task.status === "paused") result.paused += 1;
       else if (task.status === "completed") result.completed += 1;
       else if (task.status === "failed") result.failed += 1;
       else result.active += 1;
     }
     return result;
-  }, [displayedTasks]);
+  }, [scopedTasks]);
 
   const aggregateSpeed = useMemo(
     () =>
-      displayedTasks
+      scopedTasks
         .filter((task) => task.status === "downloading")
         .reduce((sum, task) => sum + task.speedBps, 0),
-    [displayedTasks],
+    [scopedTasks],
   );
 
   const visibleTasks = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
-    const filtered = displayedTasks.filter(
+    const filtered = scopedTasks.filter(
       (task) =>
         inView(task, view) &&
         (!needle ||
@@ -276,9 +334,17 @@ export default function App() {
     return [...filtered].sort((left, right) => {
       if (sort === "name") return left.name.localeCompare(right.name, "zh-CN");
       if (sort === "progress") return formatPercent(right) - formatPercent(left);
+      if (sort === "queue") {
+        const queueOrder = new Map(queues.map((queue) => [queue.id, queue.sortOrder]));
+        return (
+          (queueOrder.get(left.queueId) ?? 0) - (queueOrder.get(right.queueId) ?? 0) ||
+          left.position - right.position ||
+          left.createdAt.localeCompare(right.createdAt)
+        );
+      }
       return new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime();
     });
-  }, [displayedTasks, query, sort, view]);
+  }, [scopedTasks, query, sort, view, queues]);
 
   const clearProgress = (id: string) => {
     setProgress((previous) => {
@@ -312,6 +378,8 @@ export default function App() {
         await api.resumeTask(task.id);
       } else if (action === "open") await api.openTask(task.id);
       else if (action === "reveal") await api.revealTask(task.id);
+      else if (action === "up") await api.moveTask(task.id, "up");
+      else if (action === "down") await api.moveTask(task.id, "down");
     } catch (failure) {
       showToast(messageOf(failure));
     } finally {
@@ -323,12 +391,26 @@ export default function App() {
     if (bulkBusy) return;
     setBulkBusy(true);
     try {
-      if (kind === "pause") await api.pauseAll();
-      else {
+      const entireQueue = queueFilter !== "all";
+      if (kind === "pause") {
+        if (entireQueue) await api.pauseQueue(queueFilter);
+        else await api.pauseAll();
+      } else if (entireQueue) {
+        setProgress({});
+        await api.resumeQueue(queueFilter);
+      } else {
         setProgress({});
         await api.resumeAll();
       }
-      showToast(kind === "pause" ? "已请求暂停活动任务" : "已继续所有已暂停任务");
+      showToast(
+        kind === "pause"
+          ? entireQueue
+            ? "已请求暂停此队列中的活动任务"
+            : "已请求暂停活动任务"
+          : entireQueue
+            ? "已继续此队列中的已暂停任务"
+            : "已继续所有已暂停任务",
+      );
     } catch (failure) {
       showToast(messageOf(failure));
     } finally {
@@ -381,12 +463,13 @@ export default function App() {
   const toggleMaximize = () => void appWindow.toggleMaximize().catch(windowError);
   const closeWindow = () => void appWindow.close().catch(windowError);
 
-  const hasRunning = displayedTasks.some(
+  const hasRunning = scopedTasks.some(
     (task) => task.status === "downloading" || task.status === "queued",
   );
-  const hasPaused = displayedTasks.some((task) => task.status === "paused");
+  const hasPaused = scopedTasks.some((task) => task.status === "paused");
   const filterEmpty = emptyCopy[view];
   const isSearching = query.trim().length > 0;
+  const isQueueFiltered = queueFilter !== "all";
   const statusSummary = hasRunning
     ? `${counts.active} 个活动任务${aggregateSpeed > 0 ? ` · 合计 ${formatSpeed(aggregateSpeed)}` : ""}`
     : counts.paused > 0
@@ -469,6 +552,15 @@ export default function App() {
           <button
             type="button"
             className="button secondary compact"
+            onClick={() => setQueuesOpen(true)}
+            aria-label="打开队列管理"
+          >
+            <Icon name="box" size={15} />
+            <span>队列</span>
+          </button>
+          <button
+            type="button"
+            className="button secondary compact"
             onClick={() => setSettingsOpen(true)}
             aria-label="打开设置"
           >
@@ -478,7 +570,7 @@ export default function App() {
           <button
             type="button"
             className="button primary new-download-button"
-            onClick={() => setAddOpen(true)}
+            onClick={() => openAdd("")}
           >
             <Icon name="plus" size={16} strokeWidth={2.2} />
             新建下载
@@ -503,7 +595,7 @@ export default function App() {
                 disabled={bulkBusy}
               >
                 <Icon name="pause" size={14} />
-                全部暂停
+                {queueFilter === "all" ? "全部暂停" : "暂停此队列"}
               </button>
             )}
             {hasPaused && (
@@ -514,7 +606,7 @@ export default function App() {
                 disabled={bulkBusy}
               >
                 <Icon name="play" size={14} />
-                全部继续
+                {queueFilter === "all" ? "全部继续" : "继续此队列"}
               </button>
             )}
             {view === "completed" && counts.completed > 0 && (
@@ -528,6 +620,23 @@ export default function App() {
                 清除记录
               </button>
             )}
+            <label className="sort-box queue-filter-box">
+              <span className="sr-only">筛选队列</span>
+              <select
+                aria-label="筛选队列"
+                value={queueFilter}
+                onChange={(event) => setQueueFilter(event.target.value)}
+              >
+                <option value="all">全部队列</option>
+                {queues.map((queue) => (
+                  <option key={queue.id} value={queue.id}>
+                    {queue.name}
+                    {queue.paused ? "（暂停）" : ""}
+                  </option>
+                ))}
+              </select>
+              <Icon name="chevron" size={13} />
+            </label>
             <label className="search-box">
               <span className="sr-only">搜索任务</span>
               <Icon name="search" size={15} />
@@ -562,6 +671,7 @@ export default function App() {
                 onChange={(event) => setSort(event.target.value as typeof sort)}
               >
                 <option value="newest">最新加入</option>
+                <option value="queue">队列顺序（可手动调整）</option>
                 <option value="name">按名称</option>
                 <option value="progress">按进度</option>
               </select>
@@ -602,7 +712,7 @@ export default function App() {
               <button
                 type="button"
                 className="button primary"
-                onClick={() => setAddOpen(true)}
+                onClick={() => openAdd("")}
               >
                 <Icon name="plus" size={15} strokeWidth={2.2} />
                 新建下载
@@ -637,12 +747,18 @@ export default function App() {
               <Icon name={isSearching ? "search" : filterEmpty.icon} size={24} />
             </div>
             <h2>
-              {isSearching ? `没有找到“${query.trim()}”` : filterEmpty.title}
+              {isSearching
+                ? `没有找到“${query.trim()}”`
+                : isQueueFiltered
+                  ? "这个队列里还没有符合条件的任务"
+                  : filterEmpty.title}
             </h2>
             <p>
               {isSearching
                 ? "换一个文件名或链接片段试试，搜索不区分大小写。"
-                : filterEmpty.body}
+                : isQueueFiltered
+                  ? "切换队列可以查看其他任务；队列到点后会按照计划自动开始。"
+                  : filterEmpty.body}
             </p>
             {isSearching ? (
               <button
@@ -656,13 +772,16 @@ export default function App() {
                 清除搜索
               </button>
             ) : (
-              view !== "all" && (
+              (view !== "all" || isQueueFiltered) && (
                 <button
                   type="button"
                   className="button secondary"
-                  onClick={() => setView("all")}
+                  onClick={() => {
+                    setView("all");
+                    setQueueFilter("all");
+                  }}
                 >
-                  查看全部任务
+                  {isQueueFiltered ? "查看全部队列" : "查看全部任务"}
                 </button>
               )
             )}
@@ -681,6 +800,7 @@ export default function App() {
                   task={task}
                   expanded={expanded.has(task.id)}
                   busy={busy.has(task.id)}
+                  canReorder={sort === "queue"}
                   onToggle={() => toggleExpanded(task.id)}
                   onAction={(action) => void act(task, action)}
                   onToast={showToast}
@@ -697,7 +817,7 @@ export default function App() {
           <span className="statusbar-sep" aria-hidden="true" />
           <span className={`run-indicator ${hasRunning ? "live" : ""}`}>
             <i aria-hidden="true" />
-            {hasRunning ? `${counts.active} 个下载中` : "空闲"}
+            {hasRunning ? `${counts.active} 个进行中` : "空闲"}
           </span>
           {hasRunning && aggregateSpeed > 0 && <span>{formatSpeed(aggregateSpeed)}</span>}
         </div>
@@ -720,14 +840,20 @@ export default function App() {
             打开下载文件夹
           </button>
           <span className="statusbar-sep" aria-hidden="true" />
-          <span className="version-label">v2.0.0</span>
+            <span className="version-label">v2.1.0</span>
         </div>
       </footer>
 
       {addOpen && settings && (
         <AddDialog
           settings={settings}
-          onClose={() => setAddOpen(false)}
+          queues={queues}
+          defaultQueueId={isQueueFiltered ? queueFilter : "default"}
+          initialUrls={addSeed}
+          onClose={() => {
+            setAddOpen(false);
+            setAddSeed("");
+          }}
           onAdded={(added) =>
             setTasks((previous) => {
               const known = new Set(previous.map((task) => task.id));
@@ -741,8 +867,19 @@ export default function App() {
       {settingsOpen && settings && (
         <SettingsDialog
           settings={settings}
+          categories={categories}
+          onCategoriesChanged={setCategories}
           onClose={() => setSettingsOpen(false)}
           onSaved={setSettings}
+          onToast={showToast}
+        />
+      )}
+
+      {queuesOpen && (
+        <QueueDialog
+          queues={queues}
+          onQueuesChanged={setQueues}
+          onClose={() => setQueuesOpen(false)}
           onToast={showToast}
         />
       )}

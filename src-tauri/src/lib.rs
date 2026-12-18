@@ -1,8 +1,11 @@
+mod capture;
+mod clipboard;
 mod commands;
 mod credentials;
 mod manager;
 mod models;
 mod platform;
+mod scheduling;
 mod store;
 
 use std::sync::Arc;
@@ -85,7 +88,11 @@ pub fn run() {
         .setup(|app| {
             let manager = AppManager::bootstrap(app.handle().clone())
                 .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;
+            let scheduler = manager.clone();
             app.manage(manager);
+            scheduler.start_scheduler();
+            clipboard::start(app.handle().clone(), scheduler.clone());
+            capture::start(scheduler.clone());
             build_tray(app.handle())?;
             // Windows 11 Mica gives the window a native material. On Windows 10
             // (or if DWM rejects the request) the web layer has an opaque
@@ -130,6 +137,16 @@ pub fn run() {
             commands::open_directory,
             commands::clear_completed,
             commands::probe_url,
+            commands::list_queues,
+            commands::save_queue,
+            commands::move_queue,
+            commands::delete_queue,
+            commands::pause_queue,
+            commands::resume_queue,
+            commands::move_task,
+            commands::list_categories,
+            commands::save_category,
+            commands::delete_category,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run MTD desktop application");

@@ -3,8 +3,13 @@ use url::Url;
 
 pub fn normalize_url(raw: &str) -> Result<Url, MtdError> {
     let trimmed = raw.trim();
-    let mut url = Url::parse(trimmed)
-        .map_err(|error| MtdError::hinted("bad_url", format!("invalid URL {raw:?}: {error}"), "URLs must be absolute http:// or https:// addresses"))?;
+    let mut url = Url::parse(trimmed).map_err(|error| {
+        MtdError::hinted(
+            "bad_url",
+            format!("invalid URL {raw:?}: {error}"),
+            "URLs must be absolute http:// or https:// addresses",
+        )
+    })?;
     if !matches!(url.scheme(), "http" | "https") {
         return Err(MtdError::hinted(
             "bad_url",
@@ -42,7 +47,8 @@ pub fn parse_size(text: &str) -> Result<u64, MtdError> {
     } else {
         (lower.as_str(), 1)
     };
-    let parsed: u64 = number.trim().parse().map_err(|_| MtdError::usage(format!("invalid size: {text}")))?;
+    let parsed: u64 =
+        number.trim().parse().map_err(|_| MtdError::usage(format!("invalid size: {text}")))?;
     parsed.checked_mul(multiplier).ok_or_else(|| MtdError::usage("size is too large"))
 }
 
@@ -75,7 +81,8 @@ pub fn parse_rate(text: &str) -> Result<u64, MtdError> {
         (value, multiplier)
     };
     multiplier = m;
-    let parsed: u64 = number.trim().parse().map_err(|_| MtdError::usage(format!("invalid rate: {text}")))?;
+    let parsed: u64 =
+        number.trim().parse().map_err(|_| MtdError::usage(format!("invalid rate: {text}")))?;
     parsed.checked_mul(multiplier).ok_or_else(|| MtdError::usage("rate is too large"))
 }
 

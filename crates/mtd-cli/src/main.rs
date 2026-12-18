@@ -8,10 +8,10 @@ use futures_util::stream::FuturesUnordered;
 use futures_util::{FutureExt, StreamExt};
 use mtd_core::{
     clean_output, derive_filename_for_url, normalize_url, parse_rate, parse_size, validate_sha256,
-    ConflictPolicy, DownloadControl, DownloadEvent, DownloadResult, DownloadSpec, MtdError,
-    RateLimiter, RunOptions,
+    ConflictPolicy, DownloadControl, DownloadEvent, DownloadResult, DownloadSpec, MtdError, RateLimiter,
+    RunOptions,
 };
-use output::{format_bytes, format_rate, exit_code_for_json, BatchJson, FileJson};
+use output::{exit_code_for_json, format_bytes, format_rate, BatchJson, FileJson};
 use std::collections::{HashMap, VecDeque};
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
@@ -84,10 +84,7 @@ fn collect(cli: &Cli) -> Result<Collected, (Option<String>, MtdError)> {
     let mut raw_urls: Vec<String> = cli.urls.iter().map(|url| url.trim().to_owned()).collect();
     for file in &cli.urls_files {
         let bytes = std::fs::read(file).map_err(|error| {
-            (
-                None,
-                MtdError::usage(format!("could not read --urls-file {}: {error}", file.display())),
-            )
+            (None, MtdError::usage(format!("could not read --urls-file {}: {error}", file.display())))
         })?;
         let text = String::from_utf8(bytes)
             .map_err(|_| (None, MtdError::usage(format!("{} is not UTF-8", file.display()))))?;
@@ -101,7 +98,10 @@ fn collect(cli: &Cli) -> Result<Collected, (Option<String>, MtdError)> {
     }
     raw_urls.retain(|url| !url.is_empty());
     if raw_urls.is_empty() {
-        return Err((None, MtdError::hinted("usage", "no URLs supplied", "pass a URL, use --urls-file, or run --help")));
+        return Err((
+            None,
+            MtdError::hinted("usage", "no URLs supplied", "pass a URL, use --urls-file, or run --help"),
+        ));
     }
     let mut urls = Vec::with_capacity(raw_urls.len());
     for raw in &raw_urls {
@@ -120,13 +120,21 @@ fn collect(cli: &Cli) -> Result<Collected, (Option<String>, MtdError)> {
     }
     if raw_urls.len() > 1 {
         if cli.output.is_some() {
-            return Err((None, MtdError::usage("-o/--output is only valid for a single URL; use -d/--dir for batches")));
+            return Err((
+                None,
+                MtdError::usage("-o/--output is only valid for a single URL; use -d/--dir for batches"),
+            ));
         }
         if cli.sha256.is_some() {
             return Err((None, MtdError::usage("--sha256 is only valid for a single URL")));
         }
         if cli.overwrite {
-            return Err((None, MtdError::usage("--overwrite is only valid for a single URL; use --conflict overwrite for a batch")));
+            return Err((
+                None,
+                MtdError::usage(
+                    "--overwrite is only valid for a single URL; use --conflict overwrite for a batch",
+                ),
+            ));
         }
     }
     if (cli.clean || cli.dry_run) && raw_urls.len() != 1 {
@@ -147,9 +155,7 @@ fn parse_headers(lines: &[String]) -> Result<Vec<(String, String)>, MtdError> {
         let name = name.trim();
         let value = value.trim();
         if name.is_empty()
-            || !name
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte))
+            || !name.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte))
         {
             return Err(MtdError::usage(format!("invalid header name in {line:?}")));
         }
@@ -212,10 +218,7 @@ fn build_jobs(cli: &Cli, collected: &Collected) -> Result<Vec<Job>, (Option<Stri
             if looks_like_directory(&output) {
                 directory = output;
             } else {
-                directory = output
-                    .parent()
-                    .map(Path::to_path_buf)
-                    .unwrap_or_else(current_directory);
+                directory = output.parent().map(Path::to_path_buf).unwrap_or_else(current_directory);
                 file_name = Some(
                     output
                         .file_name()
@@ -278,12 +281,10 @@ fn clean_one(cli: &Cli, collected: &Collected) -> Result<(FileJson, i32), (Optio
         if looks_like_directory(&output) {
             (output, None)
         } else {
-            let name = output.file_name().ok_or_else(|| (None, MtdError::usage("--output has no file name")))?;
+            let name =
+                output.file_name().ok_or_else(|| (None, MtdError::usage("--output has no file name")))?;
             (
-                output
-                    .parent()
-                    .map(Path::to_path_buf)
-                    .unwrap_or_else(current_directory),
+                output.parent().map(Path::to_path_buf).unwrap_or_else(current_directory),
                 Some(name.to_string_lossy().into_owned()),
             )
         }
@@ -328,7 +329,11 @@ async fn execute(cli: Cli) -> Result<i32, (Option<String>, MtdError)> {
         if cli.json {
             emit_json(&result);
         } else {
-            println!("已清理 {} 的未完成文件，共删除 {} 项。", result.path.as_deref().unwrap_or("-"), result.removed.len());
+            println!(
+                "已清理 {} 的未完成文件，共删除 {} 项。",
+                result.path.as_deref().unwrap_or("-"),
+                result.removed.len()
+            );
         }
         return Ok(0);
     }
@@ -362,10 +367,20 @@ async fn execute(cli: Cli) -> Result<i32, (Option<String>, MtdError)> {
                 if file.ok {
                     println!("[{}/{}] 完成：{}", index + 1, total, file.path.as_deref().unwrap_or("-"));
                 } else if let Some(error) = &file.error {
-                    println!("[{}/{}] {} [{}]：{}", index + 1, total, file.status, error.code, error.message);
+                    println!(
+                        "[{}/{}] {} [{}]：{}",
+                        index + 1,
+                        total,
+                        file.status,
+                        error.code,
+                        error.message
+                    );
                 }
             }
-            println!("批次结束：成功 {}，失败 {}，跳过 {}，耗时 {:.1}s", envelope.succeeded, envelope.failed, envelope.skipped, envelope.duration_seconds);
+            println!(
+                "批次结束：成功 {}，失败 {}，跳过 {}，耗时 {:.1}s",
+                envelope.succeeded, envelope.failed, envelope.skipped, envelope.duration_seconds
+            );
         }
         if ok {
             return Ok(0);
@@ -393,12 +408,19 @@ async fn execute(cli: Cli) -> Result<i32, (Option<String>, MtdError)> {
                 if let Some(plan) = &file.plan {
                     println!("文件名：{}", plan.filename);
                     println!("保存到：{}", plan.path);
-                    println!("大小：{}", plan.total_bytes.map(format_bytes).unwrap_or_else(|| "未知".into()));
+                    println!(
+                        "大小：{}",
+                        plan.total_bytes.map(format_bytes).unwrap_or_else(|| "未知".into())
+                    );
                     println!("模式：{}，分段 {}，连接 {}", plan.mode, plan.segments, plan.connections);
                     println!("支持断点续传：{}", if plan.resumable { "是" } else { "否" });
                 }
             }
-            _ => println!("下载完成：{}（{}）", file.path.as_deref().unwrap_or("-"), format_bytes(file.bytes)),
+            _ => println!(
+                "下载完成：{}（{}）",
+                file.path.as_deref().unwrap_or("-"),
+                format_bytes(file.bytes)
+            ),
         }
         if let Some(sha) = &file.sha256 {
             if !cli.quiet {
@@ -437,7 +459,9 @@ async fn run_jobs(
     let interval = match mode {
         ProgressMode::Never => None,
         ProgressMode::Always => Some(Duration::from_millis(500)),
-        ProgressMode::Auto => Some(Duration::from_millis(if std::io::stderr().is_terminal() { 500 } else { 2000 })),
+        ProgressMode::Auto => {
+            Some(Duration::from_millis(if std::io::stderr().is_terminal() { 500 } else { 2000 }))
+        }
     };
     let mut pending: VecDeque<Job> = jobs.into_iter().collect();
     let mut active: FuturesUnordered<ActiveFuture> = FuturesUnordered::new();
@@ -508,7 +532,14 @@ async fn run_jobs(
         if results[index].is_none() {
             results[index] = Some(FileJson::usage_error(
                 Some(meta[index].0.clone()),
-                error_info("skipped", if interrupted { "interrupted before this URL started".into() } else { "not started because an earlier URL failed".into() }),
+                error_info(
+                    "skipped",
+                    if interrupted {
+                        "interrupted before this URL started".into()
+                    } else {
+                        "not started because an earlier URL failed".into()
+                    },
+                ),
             ));
             if let Some(file) = &mut results[index] {
                 file.status = "skipped".into();
@@ -517,7 +548,8 @@ async fn run_jobs(
         }
     }
     let files: Vec<FileJson> = results.into_iter().flatten().collect();
-    let was_interrupted = interrupted && files.iter().all(|file| file.status == "skipped" || file.status == "interrupted" || !file.ok);
+    let was_interrupted = interrupted
+        && files.iter().all(|file| file.status == "skipped" || file.status == "interrupted" || !file.ok);
     (files, interrupted || was_interrupted, first_failure)
 }
 

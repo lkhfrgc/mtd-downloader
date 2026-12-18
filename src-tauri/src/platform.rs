@@ -14,9 +14,7 @@ pub fn reveal_path(path: &Path) -> Result<(), String> {
     {
         let mut command = std::process::Command::new("explorer.exe");
         command.arg(format!("/select,{}", path.display()));
-        command
-            .spawn()
-            .map_err(|error| format!("无法在资源管理器中定位文件：{error}"))?;
+        command.spawn().map_err(|error| format!("无法在资源管理器中定位文件：{error}"))?;
         return Ok(());
     }
     #[cfg(not(windows))]

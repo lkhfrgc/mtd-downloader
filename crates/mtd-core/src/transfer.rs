@@ -1,6 +1,4 @@
-use crate::api::{
-    DownloadEvent, DownloadResult, PlanInfo, ProbeResult, ProgressUpdate, RunOptions,
-};
+use crate::api::{DownloadEvent, DownloadResult, PlanInfo, ProbeResult, ProgressUpdate, RunOptions};
 use crate::error::{reqwest_error, ErrorInfo, MtdError};
 use crate::http::{self, HttpContext};
 use crate::lock::TargetLock;
@@ -130,7 +128,10 @@ fn make_segments(total: u64, count: usize) -> Vec<SegmentState> {
 fn segments_are_valid(segments: &[SegmentState], total: u64) -> bool {
     let mut position = 0u64;
     for segment in segments {
-        if segment.start != position || segment.end <= segment.start || segment.done > segment.end - segment.start {
+        if segment.start != position
+            || segment.end <= segment.start
+            || segment.done > segment.end - segment.start
+        {
             return false;
         }
         position = segment.end;
@@ -195,7 +196,12 @@ fn state_compatible(
     resume_identity_matches(state, probe, expected_sha)
 }
 
-fn state_snapshot(template: &StateFile, segments: &[SegmentState], bytes: u64, connections: u32) -> StateFile {
+fn state_snapshot(
+    template: &StateFile,
+    segments: &[SegmentState],
+    bytes: u64,
+    connections: u32,
+) -> StateFile {
     let mut snapshot = template.clone();
     snapshot.version = crate::CONTRACT_SCHEMA;
     snapshot.segments = segments.to_vec();
@@ -235,11 +241,8 @@ async fn hash_file_async(path: PathBuf) -> Result<(u64, String), MtdError> {
 }
 
 fn result_base(spec: &DownloadSpec, probe: Option<&ProbeResult>, started: Instant) -> DownloadResult {
-    let mut result = DownloadResult::failure(
-        spec,
-        MtdError::new("unexpected", "download did not finish"),
-        started,
-    );
+    let mut result =
+        DownloadResult::failure(spec, MtdError::new("unexpected", "download did not finish"), started);
     result.error = None;
     if let Some(probe) = probe {
         result.url = Some(probe.url.clone());
@@ -355,7 +358,8 @@ pub(crate) async fn run_download(
     }
     let effective = effective_connections(&spec, &probe);
     let initial_count = initial_segment_count(&spec, effective);
-    let directory = absolute(if spec.directory.as_os_str().is_empty() { Path::new(".") } else { &spec.directory });
+    let directory =
+        absolute(if spec.directory.as_os_str().is_empty() { Path::new(".") } else { &spec.directory });
     let policy = if spec.overwrite { ConflictPolicy::Overwrite } else { spec.conflict };
 
     if spec.dry_run {
@@ -389,7 +393,10 @@ pub(crate) async fn run_download(
     }
 
     if let Err(error) = fs::create_dir_all(&directory) {
-        return result_with_error(result, MtdError::io(format!("create directory {}", directory.display()), error));
+        return result_with_error(
+            result,
+            MtdError::io(format!("create directory {}", directory.display()), error),
+        );
     }
     let base_out = directory.join(&probe.filename);
     // A resumable checkpoint belongs to the un-suffixed name. Applying
@@ -402,14 +409,7 @@ pub(crate) async fn run_download(
         let (base_part, base_state_path) = part_paths(&base_out);
         state::read_state_file(&base_state_path).ok().is_some_and(|state| {
             effective > 0
-                && state_compatible(
-                    &state,
-                    &probe,
-                    &spec,
-                    &base_out,
-                    &base_part,
-                    expected_sha.is_some(),
-                )
+                && state_compatible(&state, &probe, &spec, &base_out, &base_part, expected_sha.is_some())
         })
     } else {
         false
@@ -437,7 +437,10 @@ pub(crate) async fn run_download(
         // Rename selects an unused path before locking; if a racing writer
         // filled it between that check and the lock, treat it as a conflict.
         if policy == ConflictPolicy::Rename {
-            let mut error = MtdError::new("target_exists", format!("target appeared while preparing {}", out.display()));
+            let mut error = MtdError::new(
+                "target_exists",
+                format!("target appeared while preparing {}", out.display()),
+            );
             error.hint = Some("retry the task to choose another available name".into());
             result.path = Some(out.display().to_string());
             return result_with_error(result, error);
@@ -504,8 +507,7 @@ pub(crate) async fn run_download(
             return result_with_error(result, error);
         }
         if let Some(state) = loaded.filter(|state| {
-            effective > 0
-                && state_compatible(state, &probe, &spec, &out, &part, expected_sha.is_some())
+            effective > 0 && state_compatible(state, &probe, &spec, &out, &part, expected_sha.is_some())
         }) {
             resumed_from = state.done_bytes();
             resume_state = Some(state);
@@ -514,7 +516,9 @@ pub(crate) async fn run_download(
                 return result_with_error(result, error);
             }
             restarted = true;
-            let warning = "Existing partial data could not be verified against this resource; restarting from zero.".to_string();
+            let warning =
+                "Existing partial data could not be verified against this resource; restarting from zero."
+                    .to_string();
             emit_warning(&events, warning.clone());
             warnings.push(warning);
         }
@@ -595,10 +599,11 @@ pub(crate) async fn run_download(
         };
         let save_state = state_template.clone();
         let save_path = state_path.clone();
-        if let Err(error) = tokio::task::spawn_blocking(move || state::atomic_write_state(&save_path, &save_state))
-            .await
-            .map_err(|error| join_error("initial state", error))
-            .and_then(|result| result)
+        if let Err(error) =
+            tokio::task::spawn_blocking(move || state::atomic_write_state(&save_path, &save_state))
+                .await
+                .map_err(|error| join_error("initial state", error))
+                .and_then(|result| result)
         {
             return result_with_error(result, error);
         }
@@ -622,7 +627,8 @@ pub(crate) async fn run_download(
             }
             Ok(TransferOutcome::Paused(state)) => paused_state = Some(state),
             Err(error) if error.code == "range_lost" => {
-                let warning = "The server stopped honoring byte ranges; continuing with a single stream.".to_string();
+                let warning =
+                    "The server stopped honoring byte ranges; continuing with a single stream.".to_string();
                 emit_warning(&events, warning.clone());
                 warnings.push(warning);
                 if let Err(cleanup) = cleanup_artifacts(&out) {
@@ -738,8 +744,7 @@ pub(crate) async fn run_download(
             .map_err(|error| MtdError::io("open part for final flush", error))?;
         file.sync_all().map_err(|error| MtdError::io("flush part before publish", error))?;
         drop(file);
-        fs::rename(&finalize_part, &finalize_out)
-            .map_err(|error| MtdError::io("publish final file", error))
+        fs::rename(&finalize_part, &finalize_out).map_err(|error| MtdError::io("publish final file", error))
     })
     .await
     .map_err(|error| join_error("finalize", error))
@@ -968,12 +973,7 @@ fn pump_workers(
 }
 
 fn all_segments_done(shared: &Mutex<Shared>) -> bool {
-    shared
-        .lock()
-        .unwrap()
-        .segments
-        .iter()
-        .all(|segment| segment.done >= segment.end - segment.start)
+    shared.lock().unwrap().segments.iter().all(|segment| segment.done >= segment.end - segment.start)
 }
 
 fn maybe_split(
@@ -1059,9 +1059,7 @@ fn response_identity_matches(probe: &ProbeResult, headers: &reqwest::header::Hea
     if let (Some(old), Some(new)) = (strong_etag(probe.etag.as_deref()), strong_etag(header_etag)) {
         return old == new;
     }
-    let header_modified = headers
-        .get(reqwest::header::LAST_MODIFIED)
-        .and_then(|value| value.to_str().ok());
+    let header_modified = headers.get(reqwest::header::LAST_MODIFIED).and_then(|value| value.to_str().ok());
     if let (Some(old), Some(new)) = (probe.last_modified.as_deref(), header_modified) {
         return old == new;
     }
@@ -1240,13 +1238,10 @@ async fn run_worker(ctx: Arc<WorkerCtx>, segment_id: usize) -> Result<(), MtdErr
         }
         let state = {
             let guard = ctx.shared.lock().unwrap();
-            guard.segments.get(segment_id).map(|segment| {
-                (
-                    segment.start + segment.done,
-                    segment.end,
-                    segment.done,
-                )
-            })
+            guard
+                .segments
+                .get(segment_id)
+                .map(|segment| (segment.start + segment.done, segment.end, segment.done))
         };
         let Some((position, segment_end, before_done)) = state else { return Ok(()) };
         if position >= segment_end {
@@ -1323,18 +1318,17 @@ async fn run_multi(args: MultiArgs) -> Result<TransferOutcome, MtdError> {
     } = args;
     emit_phase(&events, "downloading");
     let initial_done = initial_state.done_bytes();
-    let shared = Arc::new(Mutex::new(Shared {
-        segments: initial_state.segments.clone(),
-        committed: initial_done,
-    }));
+    let shared =
+        Arc::new(Mutex::new(Shared { segments: initial_state.segments.clone(), committed: initial_done }));
     let min_chunk = spec.min_chunk_size.clamp(64 * 1024, 64 * 1024 * 1024);
     let max_segments = (effective as usize * 8).max(16).max(initial_state.segments.len() + 1).min(4096);
-    let adaptive = Arc::new(Adaptive::new(spec.adaptive && effective > 1, effective as usize, max_segments, min_chunk));
-    let local = if spec.limit_rate > 0 {
-        Some(Arc::new(RateLimiter::new(spec.limit_rate)))
-    } else {
-        None
-    };
+    let adaptive = Arc::new(Adaptive::new(
+        spec.adaptive && effective > 1,
+        effective as usize,
+        max_segments,
+        min_chunk,
+    ));
+    let local = if spec.limit_rate > 0 { Some(Arc::new(RateLimiter::new(spec.limit_rate))) } else { None };
     let worker = Arc::new(WorkerCtx {
         probe: probe.clone(),
         http,
@@ -1399,9 +1393,7 @@ async fn run_multi(args: MultiArgs) -> Result<TransferOutcome, MtdError> {
                 let guard = shared.lock().unwrap();
                 state_snapshot(&initial_state, &guard.segments, guard.committed, effective)
             };
-            if let Err(error) =
-                checkpoint_async(part.clone(), state_path.clone(), snapshot).await
-            {
+            if let Err(error) = checkpoint_async(part.clone(), state_path.clone(), snapshot).await {
                 return Err(error);
             }
             return Err(MtdError::new("unexpected", "download scheduler stalled with unfinished segments"));
@@ -1419,10 +1411,10 @@ async fn run_multi(args: MultiArgs) -> Result<TransferOutcome, MtdError> {
         }
         if tick_due {
             let now = Instant::now();
-                let (done, segment_count) = {
-                    let guard = shared.lock().unwrap();
-                    (guard.committed, guard.segments.len())
-                };
+            let (done, segment_count) = {
+                let guard = shared.lock().unwrap();
+                (guard.committed, guard.segments.len())
+            };
             if now.duration_since(last_progress) >= Duration::from_millis(250) {
                 let seconds = now.duration_since(last_progress).as_secs_f64().max(0.001);
                 let instantaneous = done.saturating_sub(last_progress_done) as f64 / seconds;
@@ -1495,12 +1487,13 @@ enum SingleAttempt {
 }
 
 async fn single_attempt(args: &SingleArgs, mut state: StateFile) -> SingleAttempt {
-    let normalized = normalize_url(&args.spec.url)
-        .map(|url| url.to_string())
-        .unwrap_or_else(|_| args.spec.url.clone());
+    let normalized =
+        normalize_url(&args.spec.url).map(|url| url.to_string()).unwrap_or_else(|_| args.spec.url.clone());
     let mut file = match tokio::fs::File::create(&args.part).await {
         Ok(file) => file,
-        Err(error) => return SingleAttempt::Failed(AttemptFail::Fatal(MtdError::io("create partial file", error))),
+        Err(error) => {
+            return SingleAttempt::Failed(AttemptFail::Fatal(MtdError::io("create partial file", error)))
+        }
     };
     if let Err(error) = checkpoint_async(args.part.clone(), args.state_path.clone(), state.clone()).await {
         return SingleAttempt::Failed(AttemptFail::Fatal(error));
@@ -1580,14 +1573,23 @@ async fn single_attempt(args: &SingleArgs, mut state: StateFile) -> SingleAttemp
                                     let _ = file.flush().await;
                                     state.bytes = done;
                                     state.updated_at = now_iso();
-                                    return match checkpoint_async(args.part.clone(), args.state_path.clone(), state.clone()).await {
+                                    return match checkpoint_async(
+                                        args.part.clone(),
+                                        args.state_path.clone(),
+                                        state.clone(),
+                                    )
+                                    .await
+                                    {
                                         Ok(()) => SingleAttempt::Paused(state),
                                         Err(error) => SingleAttempt::Failed(AttemptFail::Fatal(error)),
                                     };
                                 }
                             }
                             if let Err(error) = file.write_all(&chunk).await {
-                                return SingleAttempt::Failed(AttemptFail::Fatal(MtdError::io("write partial file", error)));
+                                return SingleAttempt::Failed(AttemptFail::Fatal(MtdError::io(
+                                    "write partial file",
+                                    error,
+                                )));
                             }
                             done += length;
                             if let Some(total) = args.probe.total_size {
@@ -1602,7 +1604,8 @@ async fn single_attempt(args: &SingleArgs, mut state: StateFile) -> SingleAttemp
                             let now = Instant::now();
                             if now.duration_since(last_progress) >= Duration::from_millis(250) {
                                 let seconds = now.duration_since(last_progress).as_secs_f64().max(0.001);
-                                let instantaneous = done.saturating_sub(last_progress_done) as f64 / seconds;
+                                let instantaneous =
+                                    done.saturating_sub(last_progress_done) as f64 / seconds;
                                 speed = if speed == 0.0 {
                                     instantaneous
                                 } else {
@@ -1632,7 +1635,9 @@ async fn single_attempt(args: &SingleArgs, mut state: StateFile) -> SingleAttemp
                         if !args.cancel.is_cancelled() {
                             let _ = file.flush().await;
                             state.bytes = done;
-                            let _ = checkpoint_async(args.part.clone(), args.state_path.clone(), state.clone()).await;
+                            let _ =
+                                checkpoint_async(args.part.clone(), args.state_path.clone(), state.clone())
+                                    .await;
                         }
                         return SingleAttempt::Failed(fail);
                     }
@@ -1641,7 +1646,10 @@ async fn single_attempt(args: &SingleArgs, mut state: StateFile) -> SingleAttemp
                         let _ = file.flush().await;
                         state.bytes = done;
                         state.updated_at = now_iso();
-                        if let Err(error) = checkpoint_async(args.part.clone(), args.state_path.clone(), state.clone()).await {
+                        if let Err(error) =
+                            checkpoint_async(args.part.clone(), args.state_path.clone(), state.clone())
+                                .await
+                        {
                             return SingleAttempt::Failed(AttemptFail::Fatal(error));
                         }
                         if let Some(total) = args.probe.total_size {
@@ -1649,7 +1657,9 @@ async fn single_attempt(args: &SingleArgs, mut state: StateFile) -> SingleAttemp
                                 return SingleAttempt::Failed(AttemptFail::Retry {
                                     error: MtdError::new(
                                         "size_mismatch",
-                                        format!("server sent {done} of {total} bytes, then closed the response"),
+                                        format!(
+                                            "server sent {done} of {total} bytes, then closed the response"
+                                        ),
                                     ),
                                     retry_after: None,
                                 });
@@ -1688,7 +1698,9 @@ async fn single_attempt(args: &SingleArgs, mut state: StateFile) -> SingleAttemp
             let _ = file.flush().await;
             state.bytes = done;
             state.updated_at = now_iso();
-            if let Err(error) = checkpoint_async(args.part.clone(), args.state_path.clone(), state.clone()).await {
+            if let Err(error) =
+                checkpoint_async(args.part.clone(), args.state_path.clone(), state.clone()).await
+            {
                 return SingleAttempt::Failed(AttemptFail::Fatal(error));
             }
             last_checkpoint = now;
@@ -1700,9 +1712,8 @@ async fn single_attempt(args: &SingleArgs, mut state: StateFile) -> SingleAttemp
 
 async fn run_single(args: SingleArgs) -> Result<TransferOutcome, MtdError> {
     emit_phase(&args.events, "downloading");
-    let normalized = normalize_url(&args.spec.url)
-        .map(|url| url.to_string())
-        .unwrap_or_else(|_| args.spec.url.clone());
+    let normalized =
+        normalize_url(&args.spec.url).map(|url| url.to_string()).unwrap_or_else(|_| args.spec.url.clone());
     let created_at = now_iso();
     let mut failures = 0u32;
     loop {
@@ -1761,9 +1772,8 @@ async fn run_single(args: SingleArgs) -> Result<TransferOutcome, MtdError> {
                     });
                     return Ok(TransferOutcome::Paused(state));
                 }
-                let progressed = state::read_state_file(&args.state_path)
-                    .map(|state| state.bytes > 0)
-                    .unwrap_or(false);
+                let progressed =
+                    state::read_state_file(&args.state_path).map(|state| state.bytes > 0).unwrap_or(false);
                 if progressed {
                     failures = 0;
                 }
