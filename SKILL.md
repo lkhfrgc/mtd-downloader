@@ -30,12 +30,11 @@ controls.
 
 ## Resolve the executable
 
-The skill tool reports a base directory; call it `<skill_dir>`. On this machine it is
-normally `C:\Users\lzy\.dsh\skills\multithread-download`. The binary lives at
+The skill tool reports a base directory; call it `<skill_dir>`. The binary lives at
 `<skill_dir>\bin\mtd.exe`.
 
 ```powershell
-$SkillDir = "C:\Users\lzy\.dsh\skills\multithread-download"  # use the skill tool's base directory
+$SkillDir = "<skill_dir>"  # use the skill tool's base directory
 $Mtd = Join-Path $SkillDir 'bin\mtd.exe'
 & $Mtd --version
 if ($LASTEXITCODE -ne 0) { throw "MTD executable is missing or broken: $Mtd" }

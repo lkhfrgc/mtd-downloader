@@ -2,6 +2,8 @@
 
 一个独立的 Windows 桌面下载器，也是一套给脚本和 AI 助手使用的 Rust 下载引擎与 CLI。它把多线程 Range 下载、可验证的断点续传、慢段拆分、队列、下载时段、自动分类、自动重试和全局限速放进同一个程序。不需要 Python，不需要在浏览器里打开，也不需要本地服务器。
 
+最新 Windows 安装包见 [GitHub Releases](https://github.com/lkhfrgc-agent/mtd-downloader/releases)。
+
 > v2.0 是 Rust 重写版，v2.1 在此基础上补齐了日常下载管理最常用的工作流。旧版 Python 脚本和 Tkinter 窗口仍保留在 Git 标签 `v1.2.0-python` 中，便于对照与回滚。
 
 ## 2.1 的主要新增
@@ -72,12 +74,12 @@
 
 ## 安装与构建
 
-`dist\MTD-Setup-2.1.0-x64.exe` 是本机生成的当前用户安装包（`dist\` 不入库）。它由 `packaging\windows\installer.nsi` 与 `build.ps1` 使用 NSIS 3 构建：安装到 `%LOCALAPPDATA%\Programs\MTD`，创建开始菜单与桌面快捷方式，写入当前用户的卸载项；不需要管理员权限。卸载不会删除已完成的下载文件、任务历史或设置。
+`dist\MTD-Setup-2.1.0-x64.exe` 是当前用户安装包（`dist\` 不入库），GitHub Releases 也提供同一文件。它由 `packaging\windows\installer.nsi` 与 `build.ps1` 使用 NSIS 3 构建：安装到 `%LOCALAPPDATA%\Programs\MTD`，创建开始菜单与桌面快捷方式，写入当前用户的卸载项；不需要管理员权限。卸载不会删除已完成的下载文件、任务历史或设置。
 
-- 双击 `dist` 中的安装包，或运行 `powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\install.ps1`（加 `-Silent` 可静默安装）。安装脚本先把安装包暂存到临时目录再启动；当仓库目录继承了“禁止删除子目录”的 ACL（例如本机的 DSH 工作区）时，直接启动 NSIS 会立即以代码 2 退出，这个脚本可避开该情况。
+- 双击 `dist` 中的安装包，或运行 `powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\install.ps1`（加 `-Silent` 可静默安装）。安装脚本先把安装包暂存到临时目录再启动；当仓库目录继承了“禁止删除子目录”的 ACL（部分受限工作区会出现）时，直接启动 NSIS 会立即以代码 2 退出，这个脚本可避开该情况。
 - 安装器与本机构建的 exe 没有商业 Authenticode 签名；Windows SmartScreen 首次运行可能显示提示。只运行你信任的本地构建产物；若选择继续，SmartScreen 的记忆按当前用户保存。
 - 程序使用系统 WebView2 Runtime（Windows 11 自带；部分 Windows 10 需要先安装 Microsoft Edge WebView2 Runtime），不需要 Node、Python 或浏览器。界面资源编进可执行文件，只由应用自己的 WebView2 窗口加载，不访问 localhost。
-- DSH 技能安装在 `C:\Users\lzy\.dsh\skills\multithread-download`，入口见该目录下的 `SKILL.md`。技能包含 `bin\mtd.exe`、`CONTRACT.md` 和参考资料，不再调用旧的 `scripts\download.py`。桌面安装包和 CLI 是两个独立产物：安装包只装桌面应用；CLI 二进制供命令行与技能使用。
+- DSH 技能可安装在 DSH 的技能目录（例如 `%USERPROFILE%\.dsh\skills\multithread-download`），入口见该目录下的 `SKILL.md`。技能包含 `bin\mtd.exe`、`CONTRACT.md` 和参考资料，不再调用旧的 `scripts\download.py`。桌面安装包和 CLI 是两个独立产物：安装包只装桌面应用；CLI 二进制供命令行与技能使用。
 
 从 v2.0 升级：运行 2.1 安装器即可覆盖主程序；新增的 `mtd-bridge.exe` 与 `extension` 会一起安装并注册。SQLite 数据自动迁移到新版本（新增队列/分类表与任务字段，旧任务默认回到默认队列）。2.0 的 `dist\MTD-Setup-2.0.0-x64.exe` 不再需要。
 
@@ -86,7 +88,7 @@
 先构建 CLI：
 
 ```powershell
-$env:CARGO_TARGET_DIR = 'D:\Progect\mtd-build'   # 工作区路径含中文时避开 MSVC c1.dll / D8050 问题
+$env:CARGO_TARGET_DIR = 'C:\mtd-build'   # 使用较短的纯英文路径，避开 MSVC c1.dll / D8050 问题
 cargo build --release -p mtd-cli
 $mtd = "$env:CARGO_TARGET_DIR\release\mtd.exe"
 & $mtd --help
@@ -140,7 +142,7 @@ references/            迁移、故障排查
 ## 开发与验证
 
 ```powershell
-$env:CARGO_TARGET_DIR = 'D:\Progect\mtd-build'
+$env:CARGO_TARGET_DIR = 'C:\mtd-build'
 npm.cmd install
 npm.cmd run build                         # 前端 TypeScript 检查与生产构建
 cargo test --workspace --all-targets
@@ -153,10 +155,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\build.ps1 
   -AppExe "$env:CARGO_TARGET_DIR\release\mtd-desktop.exe"
 ```
 
-开发时若直接调用 `cargo build --release -p mtd-desktop`，必须带 `--features tauri/custom-protocol`；不带这个特性时构建出来的是开发版窗口，会尝试连接 Vite 开发服务器（`http://localhost:1420`），终端用户不应使用这种构建。`npm.cmd run dev` 仅用于开发，打包后的程序不会访问它。Tauri 自带 bundler 会尝试从 GitHub 下载 NSIS 辅助工具，本机访问不稳定，因此发布安装包使用上面的 `packaging\windows` 流程。原生消息主机只有安装在 `%LOCALAPPDATA%\Programs\MTD\mtd-bridge.exe` 并由安装器执行 `register` 后才可用于浏览器；不要从仓库或构建目录直接注册一个稍后会被删除的路径。
+开发时若直接调用 `cargo build --release -p mtd-desktop`，必须带 `--features tauri/custom-protocol`；不带这个特性时构建出来的是开发版窗口，会尝试连接 Vite 开发服务器（`http://localhost:1420`），终端用户不应使用这种构建。`npm.cmd run dev` 仅用于开发，打包后的程序不会访问它。Tauri 自带 bundler 会尝试从 GitHub 下载 NSIS 辅助工具，网络访问可能不稳定，因此发布安装包使用上面的 `packaging\windows` 流程。原生消息主机只有安装在 `%LOCALAPPDATA%\Programs\MTD\mtd-bridge.exe` 并由安装器执行 `register` 后才可用于浏览器；不要从仓库或构建目录直接注册一个稍后会被删除的路径。
 
 更多设计取舍与验证边界见 [docs/DESIGN.md](docs/DESIGN.md)。
 
 ## 许可
 
-MIT。
+MIT，见 [LICENSE](LICENSE)。
