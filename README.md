@@ -2,7 +2,7 @@
 
 一个独立的 Windows 桌面下载器，也是一套给脚本和 AI 助手使用的 Rust 下载引擎与 CLI。它把多线程 Range 下载、可验证的断点续传、慢段拆分、队列、下载时段、自动分类、自动重试和全局限速放进同一个程序。不需要 Python，不需要在浏览器里打开，也不需要本地服务器。
 
-最新 Windows 安装包见 [GitHub Releases](https://github.com/lkhfrgc-agent/mtd-downloader/releases)。
+最新 Windows 安装包见 [GitHub Releases](https://github.com/lkhfrgc/mtd-downloader/releases)。
 
 > v2.0 是 Rust 重写版，v2.1 在此基础上补齐了日常下载管理最常用的工作流。旧版 Python 脚本和 Tkinter 窗口仍保留在 Git 标签 `v1.2.0-python` 中，便于对照与回滚。
 
