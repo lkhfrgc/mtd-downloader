@@ -1,4 +1,6 @@
-use crate::api::{DownloadEvent, DownloadResult, PlanInfo, ProbeResult, ProgressUpdate, RunOptions};
+use crate::api::{
+    DownloadEvent, DownloadResult, PlanInfo, ProbeResult, ProgressUpdate, RunOptions, SegmentProgress,
+};
 use crate::error::{reqwest_error, ErrorInfo, MtdError};
 use crate::http::{self, HttpContext};
 use crate::lock::TargetLock;
@@ -35,6 +37,13 @@ fn emit_phase(events: &Events, phase: &str) {
 
 fn emit_warning(events: &Events, message: impl Into<String>) {
     emit(events, DownloadEvent::Warning { message: message.into() });
+}
+
+fn segment_progress(segments: &[SegmentState]) -> Vec<SegmentProgress> {
+    segments
+        .iter()
+        .map(|segment| SegmentProgress { start: segment.start, end: segment.end, done: segment.done })
+        .collect()
 }
 
 fn timeout_duration(seconds: f64) -> Duration {
@@ -1364,6 +1373,7 @@ async fn run_multi(args: MultiArgs) -> Result<TransferOutcome, MtdError> {
                 connections: effective,
                 active_connections: 0,
                 segments: initial_state.segments.len(),
+                segment_progress: segment_progress(&initial_state.segments),
             },
         },
     );
@@ -1411,10 +1421,11 @@ async fn run_multi(args: MultiArgs) -> Result<TransferOutcome, MtdError> {
         }
         if tick_due {
             let now = Instant::now();
-            let (done, segment_count) = {
+            let (done, segment_states) = {
                 let guard = shared.lock().unwrap();
-                (guard.committed, guard.segments.len())
+                (guard.committed, guard.segments.clone())
             };
+            let segment_count = segment_states.len();
             if now.duration_since(last_progress) >= Duration::from_millis(250) {
                 let seconds = now.duration_since(last_progress).as_secs_f64().max(0.001);
                 let instantaneous = done.saturating_sub(last_progress_done) as f64 / seconds;
@@ -1431,6 +1442,7 @@ async fn run_multi(args: MultiArgs) -> Result<TransferOutcome, MtdError> {
                             connections: effective,
                             active_connections: active.len() as u32,
                             segments: segment_count,
+                            segment_progress: segment_progress(&segment_states),
                         },
                     },
                 );
@@ -1623,6 +1635,7 @@ async fn single_attempt(args: &SingleArgs, mut state: StateFile) -> SingleAttemp
                                             connections: 1,
                                             active_connections: 1,
                                             segments: 1,
+                                            segment_progress: Vec::new(),
                                         },
                                     },
                                 );
@@ -1691,6 +1704,7 @@ async fn single_attempt(args: &SingleArgs, mut state: StateFile) -> SingleAttemp
                     connections: 1,
                     active_connections: 1,
                     segments: 1,
+                    segment_progress: Vec::new(),
                 },
             },
         );

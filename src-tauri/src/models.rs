@@ -346,6 +346,9 @@ pub struct TaskProgress {
     pub speed_bps: u64,
     pub active_connections: u32,
     pub connections: u32,
+    /// Live byte ranges from the engine. Empty when the current transfer has
+    /// no range breakdown (single-stream fallback or unknown length).
+    pub segment_progress: Vec<mtd_core::SegmentProgress>,
 }
 
 #[derive(Clone, Debug, Serialize)]

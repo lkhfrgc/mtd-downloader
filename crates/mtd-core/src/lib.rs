@@ -19,6 +19,7 @@ mod validate;
 pub use api::{
     apply_conflict_policy, clean_output, derive_filename_for_url, probe, spawn_download, DownloadControl,
     DownloadEvent, DownloadHandle, DownloadResult, PlanInfo, ProbeResult, ProgressUpdate, RunOptions,
+    SegmentProgress,
 };
 pub use error::{ErrorInfo, MtdError};
 pub use lock::data_root;

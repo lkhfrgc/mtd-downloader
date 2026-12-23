@@ -1,7 +1,7 @@
 {
   "name": "mtd-workspace",
   "private": true,
-  "version": "2.1.0",
+  "version": "2.2.0",
   "scripts": {
     "dev": "npm --prefix desktop run dev",
     "build": "npm --prefix desktop run build",

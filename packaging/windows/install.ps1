@@ -7,7 +7,7 @@ $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 if (-not $Installer) {
-    $Installer = Join-Path $here "..\..\dist\MTD-Setup-2.1.0-x64.exe"
+    $Installer = Join-Path $here "..\..\dist\MTD-Setup-2.2.0-x64.exe"
 }
 $source = (Resolve-Path -LiteralPath $Installer).Path
 $tempDir = [System.IO.Path]::GetTempPath()

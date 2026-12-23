@@ -8,6 +8,17 @@ import { Icon, type IconName } from "./icons";
 import { Modal } from "./Modal";
 import { SettingsDialog } from "./SettingsDialog";
 import { TaskCard, type TaskAction } from "./TaskCard";
+import {
+  ALL_GROUP_FILTER,
+  UNCATEGORIZED_GROUP,
+  categoryCounts,
+  categoryGroupId,
+  groupTasksByCategory,
+  manualReorderEnabled,
+  taskMatchesGroup,
+  taskMatchesSearch,
+  type TaskSort,
+} from "./taskView";
 import type {
   Category,
   Queue,
@@ -69,6 +80,16 @@ const activeStates = new Set([
   "finalizing",
 ]);
 
+const GROUP_VIEW_STORAGE_KEY = "mtd.tasks.groupByCategory";
+
+function initialGroupByCategory(): boolean {
+  try {
+    return window.localStorage.getItem(GROUP_VIEW_STORAGE_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
+
 function inView(task: TaskRecord, view: View): boolean {
   if (view === "all") return true;
   if (view === "active") return activeStates.has(task.status);
@@ -85,7 +106,7 @@ export default function App() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [view, setView] = useState<View>("all");
   const [query, setQuery] = useState("");
-  const [sort, setSort] = useState<"newest" | "queue" | "name" | "progress">("newest");
+  const [sort, setSort] = useState<TaskSort>("newest");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<Set<string>>(new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -94,6 +115,8 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [queuesOpen, setQueuesOpen] = useState(false);
   const [queueFilter, setQueueFilter] = useState("all");
+  const [groupByCategory, setGroupByCategory] = useState(initialGroupByCategory);
+  const [groupFilter, setGroupFilter] = useState(ALL_GROUP_FILTER);
   const [removeTarget, setRemoveTarget] = useState<TaskRecord | null>(null);
   const [removePartial, setRemovePartial] = useState(false);
   const [removePending, setRemovePending] = useState(false);
@@ -175,6 +198,18 @@ export default function App() {
           updated: (task) => {
             if (disposed) return;
             setProgress((previous) => {
+              const live = previous[task.id];
+              if (!live) return previous;
+              if (
+                task.status === "pausing" ||
+                task.status === "paused" ||
+                task.status === "failed"
+              ) {
+                return {
+                  ...previous,
+                  [task.id]: { ...live, speedBps: 0, activeConnections: 0 },
+                };
+              }
               const next = { ...previous };
               delete next[task.id];
               return next;
@@ -273,17 +308,38 @@ export default function App() {
     }
   }, [queues, queueFilter]);
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(GROUP_VIEW_STORAGE_KEY, groupByCategory ? "1" : "0");
+    } catch {
+      // The view preference is optional; a blocked storage must not affect tasks.
+    }
+  }, [groupByCategory]);
+
+  useEffect(() => {
+    if (!groupByCategory || groupFilter === ALL_GROUP_FILTER || groupFilter === UNCATEGORIZED_GROUP) {
+      return;
+    }
+    if (!categories.some((category) => categoryGroupId(category.id) === groupFilter)) {
+      setGroupFilter(ALL_GROUP_FILTER);
+    }
+  }, [categories, groupByCategory, groupFilter]);
+
   const displayedTasks = useMemo(
     () =>
       tasks.map((task) => {
         const live = progress[task.id];
-        if (!live || task.status !== "downloading") return task;
+        if (!live) return task;
+        if (task.status !== "downloading") {
+          return { ...task, segmentProgress: live.segmentProgress };
+        }
         return {
           ...task,
           bytes: live.bytes,
           totalBytes: live.totalBytes ?? task.totalBytes,
           speedBps: live.speedBps,
           activeConnections: live.activeConnections,
+          segmentProgress: live.segmentProgress,
         };
       }),
     [tasks, progress],
@@ -322,14 +378,23 @@ export default function App() {
     [scopedTasks],
   );
 
+  const matchedTasks = useMemo(
+    () =>
+      scopedTasks.filter(
+        (task) => inView(task, view) && taskMatchesSearch(task, query, categories),
+      ),
+    [scopedTasks, view, query, categories],
+  );
+
+  const groupCounts = useMemo(
+    () => categoryCounts(matchedTasks, categories),
+    [matchedTasks, categories],
+  );
+
   const visibleTasks = useMemo(() => {
-    const needle = query.trim().toLocaleLowerCase();
-    const filtered = scopedTasks.filter(
+    const filtered = matchedTasks.filter(
       (task) =>
-        inView(task, view) &&
-        (!needle ||
-          task.name.toLocaleLowerCase().includes(needle) ||
-          task.url.toLocaleLowerCase().includes(needle)),
+        !groupByCategory || taskMatchesGroup(task, groupFilter, categories),
     );
     return [...filtered].sort((left, right) => {
       if (sort === "name") return left.name.localeCompare(right.name, "zh-CN");
@@ -344,7 +409,12 @@ export default function App() {
       }
       return new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime();
     });
-  }, [scopedTasks, query, sort, view, queues]);
+  }, [matchedTasks, sort, queues, groupByCategory, groupFilter, categories]);
+
+  const visibleGroups = useMemo(
+    () => (groupByCategory ? groupTasksByCategory(visibleTasks, categories) : []),
+    [groupByCategory, visibleTasks, categories],
+  );
 
   const clearProgress = (id: string) => {
     setProgress((previous) => {
@@ -470,6 +540,10 @@ export default function App() {
   const filterEmpty = emptyCopy[view];
   const isSearching = query.trim().length > 0;
   const isQueueFiltered = queueFilter !== "all";
+  const isCategoryFiltered = groupByCategory && groupFilter !== ALL_GROUP_FILTER;
+  const activeGroupName =
+    groupCounts.find((group) => group.id === groupFilter)?.name ?? "未分类";
+  const hasListFilter = isSearching || isQueueFiltered || view !== "all" || isCategoryFiltered;
   const statusSummary = hasRunning
     ? `${counts.active} 个活动任务${aggregateSpeed > 0 ? ` · 合计 ${formatSpeed(aggregateSpeed)}` : ""}`
     : counts.paused > 0
@@ -477,6 +551,31 @@ export default function App() {
       : counts.failed > 0
         ? `${counts.failed} 个任务需要处理`
         : "队列已处理完毕";
+
+  const resetListFilters = () => {
+    setQuery("");
+    setView("all");
+    setQueueFilter("all");
+    setGroupFilter(ALL_GROUP_FILTER);
+  };
+
+  const toggleCategoryGrouping = () => {
+    setGroupByCategory((previous) => !previous);
+    setGroupFilter(ALL_GROUP_FILTER);
+  };
+
+  const renderTaskCard = (task: TaskRecord) => (
+    <TaskCard
+      key={task.id}
+      task={task}
+      expanded={expanded.has(task.id)}
+      busy={busy.has(task.id)}
+      canReorder={manualReorderEnabled(sort, groupByCategory)}
+      onToggle={() => toggleExpanded(task.id)}
+      onAction={(action) => void act(task, action)}
+      onToast={showToast}
+    />
+  );
 
   return (
     <div className={`app-window ${maximized ? "is-maximized" : ""}`}>
@@ -620,6 +719,17 @@ export default function App() {
                 清除记录
               </button>
             )}
+            <button
+              type="button"
+              className={`button compact group-view-toggle ${groupByCategory ? "active" : "ghost"}`}
+              aria-pressed={groupByCategory}
+              aria-label="按分类分组查看任务"
+              title={groupByCategory ? "切换到平铺任务列表" : "按下载分类分组查看任务"}
+              onClick={toggleCategoryGrouping}
+            >
+              <Icon name="all" size={14} />
+              分类分组
+            </button>
             <label className="sort-box queue-filter-box">
               <span className="sr-only">筛选队列</span>
               <select
@@ -644,7 +754,7 @@ export default function App() {
                 ref={searchRef}
                 type="search"
                 value={query}
-                placeholder="搜索文件名或链接"
+                placeholder="搜索文件名、链接或分类"
                 onChange={(event) => setQuery(event.target.value)}
                 onKeyDown={(event) => {
                   if (event.key === "Escape") {
@@ -671,7 +781,9 @@ export default function App() {
                 onChange={(event) => setSort(event.target.value as typeof sort)}
               >
                 <option value="newest">最新加入</option>
-                <option value="queue">队列顺序（可手动调整）</option>
+                <option value="queue">
+                  {groupByCategory ? "队列顺序" : "队列顺序（可手动调整）"}
+                </option>
                 <option value="name">按名称</option>
                 <option value="progress">按进度</option>
               </select>
@@ -682,6 +794,35 @@ export default function App() {
       )}
 
       <main className="workspace">
+        {!loading && !loadError && tasks.length > 0 && groupByCategory && (
+          <div className="category-strip" role="group" aria-label="按分类筛选任务">
+            <span className="category-strip-label">
+              <Icon name="box" size={13} />
+              分类
+            </span>
+            <div className="category-chips">
+              {groupCounts
+                .filter(
+                  (group) =>
+                    group.id !== UNCATEGORIZED_GROUP ||
+                    group.count > 0 ||
+                    groupFilter === UNCATEGORIZED_GROUP,
+                )
+                .map((group) => (
+                  <button
+                    key={group.id}
+                    type="button"
+                    className={`category-chip ${groupFilter === group.id ? "active" : ""}`}
+                    aria-pressed={groupFilter === group.id}
+                    onClick={() => setGroupFilter(group.id)}
+                  >
+                    <span>{group.name}</span>
+                    <span className="category-chip-count">{group.count}</span>
+                  </button>
+                ))}
+            </div>
+          </div>
+        )}
         {loading ? (
           <div className="loading-layout" aria-label="正在载入任务">
             <div className="skeleton skeleton-title" />
@@ -744,46 +885,34 @@ export default function App() {
         ) : visibleTasks.length === 0 ? (
           <section className="state-panel compact-state">
             <div className="state-icon">
-              <Icon name={isSearching ? "search" : filterEmpty.icon} size={24} />
+              <Icon name={isSearching ? "search" : isCategoryFiltered ? "box" : filterEmpty.icon} size={24} />
             </div>
             <h2>
               {isSearching
                 ? `没有找到“${query.trim()}”`
-                : isQueueFiltered
-                  ? "这个队列里还没有符合条件的任务"
-                  : filterEmpty.title}
+                : isCategoryFiltered
+                  ? `“${activeGroupName}”分类下没有符合条件的任务`
+                  : isQueueFiltered
+                    ? "这个队列里还没有符合条件的任务"
+                    : filterEmpty.title}
             </h2>
             <p>
               {isSearching
-                ? "换一个文件名或链接片段试试，搜索不区分大小写。"
-                : isQueueFiltered
-                  ? "切换队列可以查看其他任务；队列到点后会按照计划自动开始。"
-                  : filterEmpty.body}
+                ? "搜索会匹配文件名、链接和分类名，不区分大小写；可以清除筛选查看全部任务。"
+                : isCategoryFiltered
+                  ? "切换分类可以查看其他任务；也可以清除筛选回到全部任务。"
+                  : isQueueFiltered
+                    ? "切换队列可以查看其他任务；队列到点后会按照计划自动开始。"
+                    : filterEmpty.body}
             </p>
-            {isSearching ? (
+            {hasListFilter && (
               <button
                 type="button"
                 className="button secondary"
-                onClick={() => {
-                  setQuery("");
-                  searchRef.current?.focus();
-                }}
+                onClick={resetListFilters}
               >
-                清除搜索
+                清除全部筛选
               </button>
-            ) : (
-              (view !== "all" || isQueueFiltered) && (
-                <button
-                  type="button"
-                  className="button secondary"
-                  onClick={() => {
-                    setView("all");
-                    setQueueFilter("all");
-                  }}
-                >
-                  {isQueueFiltered ? "查看全部队列" : "查看全部任务"}
-                </button>
-              )
             )}
           </section>
         ) : (
@@ -794,18 +923,24 @@ export default function App() {
               <span className="task-list-head-actions">操作</span>
             </div>
             <div className="task-list">
-              {visibleTasks.map((task) => (
-                <TaskCard
-                  key={task.id}
-                  task={task}
-                  expanded={expanded.has(task.id)}
-                  busy={busy.has(task.id)}
-                  canReorder={sort === "queue"}
-                  onToggle={() => toggleExpanded(task.id)}
-                  onAction={(action) => void act(task, action)}
-                  onToast={showToast}
-                />
-              ))}
+              {groupByCategory
+                ? visibleGroups.map((group) => (
+                    <section
+                      key={group.id}
+                      className="task-group"
+                      aria-label={`${group.name}分类`}
+                    >
+                      <header className="task-group-head">
+                        <h2>{group.name}</h2>
+                        <span className="count-badge">{group.tasks.length}</span>
+                        <span className="task-group-rule" aria-hidden="true" />
+                      </header>
+                      <div className="task-group-list">
+                        {group.tasks.map((task) => renderTaskCard(task))}
+                      </div>
+                    </section>
+                  ))
+                : visibleTasks.map((task) => renderTaskCard(task))}
             </div>
           </section>
         )}
@@ -840,7 +975,7 @@ export default function App() {
             打开下载文件夹
           </button>
           <span className="statusbar-sep" aria-hidden="true" />
-            <span className="version-label">v2.1.0</span>
+            <span className="version-label">v2.2.0</span>
         </div>
       </footer>
 

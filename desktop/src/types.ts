@@ -47,6 +47,14 @@ export interface TaskRecord {
   pauseReason?: string | null;
   attempts: number;
   retryAt?: string | null;
+  /** UI-only snapshot of the latest live plan; never persisted on TaskRecord. */
+  segmentProgress?: SegmentProgress[];
+}
+
+export interface SegmentProgress {
+  start: number;
+  end: number;
+  done: number;
 }
 
 export interface TaskProgress {
@@ -56,6 +64,7 @@ export interface TaskProgress {
   speedBps: number;
   activeConnections: number;
   connections: number;
+  segmentProgress: SegmentProgress[];
 }
 
 export interface Settings {

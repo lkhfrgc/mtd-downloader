@@ -20,7 +20,7 @@ function Get-RelativePath([string]$FromDirectory, [string]$ToPath) {
 }
 
 if (-not $Output) {
-    $Output = Join-Path $repo "dist\MTD-Setup-2.1.0-x64.exe"
+    $Output = Join-Path $repo "dist\MTD-Setup-2.2.0-x64.exe"
 }
 $resolvedExe = (Resolve-Path -LiteralPath $AppExe).Path
 if (-not $BridgeExe) {

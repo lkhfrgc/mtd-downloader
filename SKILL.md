@@ -161,8 +161,11 @@ It shares this Rust engine and supports a persistent queue, per-task pause/conti
 search/filter, tray, global limit and settings. MTD 2.1 adds multiple queues with
 independent concurrency and local-time schedules, automatic retry with backoff,
 extension-based file categories, clipboard URL detection, manual queue reordering and
-an optional Edge/Chrome takeover extension backed by `mtd-bridge.exe`. The CLI remains
-the supported automation interface; it does not use the desktop queue database.
+an optional Edge/Chrome takeover extension backed by `mtd-bridge.exe`. MTD 2.2 adds a
+persisted category-grouped task view with category chips and category-aware search,
+row-level event timestamps, and progress bars split into the live byte ranges reported
+by the engine. The CLI remains the supported automation interface; it does not use the
+desktop queue database.
 
 Use the CLI for automation; don't launch the GUI just to perform an agent download, and
 never start a browser for it. On this machine the installed app is launched from the

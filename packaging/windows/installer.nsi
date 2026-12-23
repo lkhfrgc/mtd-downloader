@@ -1,4 +1,4 @@
-; MTD 2.1 per-user installer. Build with packaging\windows\build.ps1.
+; MTD 2.2 per-user installer. Build with packaging\windows\build.ps1.
 ; Paths to the built executable and output installer are passed in as /D defines.
 
 Unicode true
@@ -17,14 +17,14 @@ ManifestDPIAware true
   !error "EXTENSION_DIR must point to the browser extension directory"
 !endif
 !ifndef OUTFILE
-  !define OUTFILE "..\..\dist\MTD-Setup-2.1.0-x64.exe"
+  !define OUTFILE "..\..\dist\MTD-Setup-2.2.0-x64.exe"
 !endif
 !ifndef APP_ICON
   !define APP_ICON "..\..\src-tauri\icons\icon.ico"
 !endif
 
 !define APP_NAME "MTD 多线程下载器"
-!define APP_VERSION "2.1.0"
+!define APP_VERSION "2.2.0"
 !define APP_EXE_NAME "MTD.exe"
 !define APP_REG_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\MTD"
 !define APP_SOFTWARE_KEY "Software\MTD"
@@ -35,7 +35,7 @@ OutFile "${OUTFILE}"
 InstallDir "$LOCALAPPDATA\Programs\MTD"
 InstallDirRegKey HKCU "${APP_SOFTWARE_KEY}" "InstallDir"
 RequestExecutionLevel user
-BrandingText "MTD 2.1 · 独立桌面下载器"
+BrandingText "MTD 2.2 · 独立桌面下载器"
 ShowInstDetails show
 ShowUninstDetails show
 SetCompressor /SOLID lzma

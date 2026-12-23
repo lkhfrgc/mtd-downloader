@@ -1,12 +1,13 @@
 {
   "name": "mtd-desktop-ui",
   "private": true,
-  "version": "2.1.0",
+  "version": "2.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --test tests/taskView.test.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.0.0",

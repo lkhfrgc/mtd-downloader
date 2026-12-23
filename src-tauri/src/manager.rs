@@ -737,6 +737,7 @@ impl Manager {
                         speed_bps: record.speed_bps,
                         active_connections: record.active_connections,
                         connections: record.connections,
+                        segment_progress: progress.segment_progress,
                     };
                     let snapshot = if due { Some(record.clone()) } else { None };
                     (update, snapshot)

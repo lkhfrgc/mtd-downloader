@@ -653,6 +653,21 @@ kbd {
   color: var(--text-3);
 }
 
+.group-view-toggle {
+  color: var(--text-2);
+}
+
+.group-view-toggle[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--accent) 25%, transparent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.group-view-toggle[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--accent-soft-hover);
+  color: var(--accent);
+}
+
 /* Workspace and empty states */
 
 .workspace {
@@ -662,6 +677,80 @@ kbd {
   min-height: 0;
   padding: 0 16px;
   overflow: hidden;
+}
+
+.category-strip {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 8px;
+  padding: 7px 0 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.category-strip-label {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 5px;
+  color: var(--text-3);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.category-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 5px;
+  min-width: 0;
+}
+
+.category-chip {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 11.5px;
+  line-height: 1.3;
+  white-space: nowrap;
+  transition: background-color 100ms linear, border-color 100ms linear;
+}
+
+.category-chip:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.category-chip.active {
+  border-color: color-mix(in srgb, var(--accent) 24%, transparent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.category-chip-count {
+  min-width: 17px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--layer);
+  color: inherit;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 17px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.category-chip.active .category-chip-count {
+  background: var(--accent-soft-hover);
 }
 
 .state-panel {
@@ -830,6 +919,40 @@ kbd {
   overflow-x: hidden;
 }
 
+.task-group + .task-group {
+  border-top: 1px solid var(--border);
+}
+
+.task-group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 29px;
+  padding: 8px 14px 3px;
+  color: var(--text-2);
+}
+
+.task-group-head h2 {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.task-group-head .count-badge {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.task-group-rule {
+  flex: 1;
+  height: 1px;
+  min-width: 12px;
+  background: var(--border);
+}
+
 .task-card {
   margin: 0;
   border: 0;
@@ -990,7 +1113,7 @@ kbd {
   white-space: nowrap;
 }
 
-.task-meta-line > span:last-child {
+.task-meta-line > .task-meta-text {
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -1000,6 +1123,32 @@ kbd {
 .meta-separator {
   flex: none;
   opacity: 0.6;
+}
+
+.task-timestamp {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 3px;
+  max-width: 168px;
+  padding-left: 8px;
+  border-left: 1px solid var(--border);
+  color: var(--text-3);
+  font-size: 10.5px;
+  line-height: 1.3;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.task-timestamp > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.task-timestamp > svg {
+  flex: none;
+  opacity: 0.8;
 }
 
 .task-error-inline {
@@ -1024,6 +1173,35 @@ kbd {
   transition: width 260ms linear;
 }
 
+.progress-track.segmented {
+  display: flex;
+  gap: 2px;
+  height: 4px;
+  background: transparent;
+}
+
+.progress-track.segmented.dense {
+  gap: 1px;
+}
+
+.progress-segment {
+  display: block;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+  border-radius: 1px;
+  background: var(--progress-bg);
+}
+
+.progress-segment-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 260ms linear;
+}
+
 .tone-done .progress-fill {
   background: var(--success);
 }
@@ -1033,6 +1211,18 @@ kbd {
 }
 
 .tone-fail .progress-fill {
+  background: var(--danger);
+}
+
+.tone-done .progress-segment-fill {
+  background: var(--success);
+}
+
+.tone-paused .progress-segment-fill {
+  background: var(--warning);
+}
+
+.tone-fail .progress-segment-fill {
   background: var(--danger);
 }
 

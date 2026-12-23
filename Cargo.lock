@@ -2571,14 +2571,14 @@ dependencies = [
 
 [[package]]
 name = "mtd-bridge"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "mtd-cli"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "clap",
  "futures-util",
@@ -2592,7 +2592,7 @@ dependencies = [
 
 [[package]]
 name = "mtd-core"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "bytes",
  "chrono",
@@ -2616,7 +2616,7 @@ dependencies = [
 
 [[package]]
 name = "mtd-desktop"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "arboard",
  "chrono",

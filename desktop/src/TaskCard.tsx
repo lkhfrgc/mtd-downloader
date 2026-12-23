@@ -10,6 +10,7 @@ import {
   statusLabel,
 } from "./format";
 import { Icon } from "./icons";
+import { buildProgressSlices, taskTimestamp } from "./taskView";
 import type { TaskRecord } from "./types";
 
 export type TaskAction = "pause" | "resume" | "remove" | "open" | "reveal" | "up" | "down";
@@ -37,6 +38,9 @@ export function TaskCard({
   const kind = fileKind(task.name);
   const percent = formatPercent(task);
   const eta = formatEta(task);
+  const time = taskTimestamp(task);
+  const slices = buildProgressSlices(task.segmentProgress, task.totalBytes);
+  const hasSegmentBars = slices.length > 1;
   const isActive = activeStatuses.has(task.status);
   const isRunning = task.status === "downloading";
   const isRetryWaiting = task.status === "queued" && Boolean(task.retryAt);
@@ -101,40 +105,76 @@ export function TaskCard({
               <span className="meta-separator" aria-hidden="true">
                 /
               </span>
-              {task.status === "failed" && task.error ? (
-                <span className="task-error-inline">{task.error.message}</span>
-              ) : (
-                <span>
-                  {task.status === "completed"
-                    ? `保存于 ${task.path ?? task.directory}`
-                    : isRunning && eta
-                      ? `${eta} · ${task.activeConnections}/${task.connections} 连接`
-                      : task.status === "queued"
-                        ? isRetryWaiting
-                          ? `等待自动重试（第 ${task.attempts} 次）`
-                          : "等待可用的下载位"
-                        : task.status === "paused"
-                          ? "进度已保存，可随时继续"
-                          : task.status === "verifying" || task.status === "finalizing"
-                            ? "正在校验并写入正式文件"
-                            : task.status === "pausing"
-                              ? "正在安全保存当前进度"
-                              : "等待重试"}
+              <span className="task-meta-text">
+                {task.status === "failed" && task.error ? (
+                  <span className="task-error-inline">{task.error.message}</span>
+                ) : (
+                  <>
+                    {task.status === "completed"
+                      ? `保存于 ${task.path ?? task.directory}`
+                      : isRunning && eta
+                        ? `${eta} · ${task.activeConnections}/${task.connections} 连接`
+                        : task.status === "queued"
+                          ? isRetryWaiting
+                            ? `等待自动重试（第 ${task.attempts} 次）`
+                            : "等待可用的下载位"
+                          : task.status === "paused"
+                            ? "进度已保存，可随时继续"
+                            : task.status === "verifying" || task.status === "finalizing"
+                              ? "正在校验并写入正式文件"
+                              : task.status === "pausing"
+                                ? "正在安全保存当前进度"
+                                : "等待重试"}
+                  </>
+                )}
+              </span>
+              {time && (
+                <span
+                  className="task-timestamp"
+                  title={`${time.label} ${new Date(time.iso).toLocaleString("zh-CN")}`}
+                >
+                  <Icon name="clock" size={11} />
+                  <span>
+                    {time.label} {formatTime(time.iso)}
+                  </span>
                 </span>
               )}
             </span>
             <span
-              className={`progress-track ${isRunning && !knownTotal ? "indeterminate" : ""}`}
+              className={`progress-track ${hasSegmentBars ? "segmented" : ""} ${slices.length > 48 ? "dense" : ""} ${isRunning && !knownTotal ? "indeterminate" : ""}`}
               role="progressbar"
-              aria-label={`${task.name} 下载进度`}
+              aria-label={
+                hasSegmentBars
+                  ? `${task.name} 下载进度（${slices.length} 个分段）`
+                  : `${task.name} 下载进度`
+              }
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={knownTotal || task.status === "completed" ? Math.round(percent) : undefined}
             >
-              <span
-                className="progress-fill"
-                style={{ width: knownTotal || task.status === "completed" ? `${percent}%` : "30%" }}
-              />
+              {hasSegmentBars ? (
+                slices.map((slice, index) => {
+                  const length = slice.end - slice.start;
+                  return (
+                    <span
+                      key={slice.key}
+                      className="progress-segment"
+                      style={{ flexGrow: slice.widthPct }}
+                      title={`第 ${index + 1} 段：${Math.round(slice.fillPct)}% · ${formatBytes(slice.done)} / ${formatBytes(length)}`}
+                    >
+                      <span
+                        className="progress-segment-fill"
+                        style={{ width: `${slice.fillPct}%` }}
+                      />
+                    </span>
+                  );
+                })
+              ) : (
+                <span
+                  className="progress-fill"
+                  style={{ width: knownTotal || task.status === "completed" ? `${percent}%` : "30%" }}
+                />
+              )}
             </span>
           </span>
           <span className="task-chevron" aria-hidden="true">

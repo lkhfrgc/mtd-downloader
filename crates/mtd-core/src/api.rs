@@ -51,6 +51,21 @@ pub struct ProgressUpdate {
     pub connections: u32,
     pub active_connections: u32,
     pub segments: usize,
+    /// Byte ranges owned by the current transfer plan. Empty when a single
+    /// streaming response cannot safely expose range progress (for example an
+    /// unknown-length response or a fallback stream).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub segment_progress: Vec<SegmentProgress>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SegmentProgress {
+    /// Inclusive absolute byte offset in the final file.
+    pub start: u64,
+    /// Exclusive absolute byte offset in the final file.
+    pub end: u64,
+    /// Bytes written within this range.
+    pub done: u64,
 }
 
 #[derive(Clone, Debug, Serialize)]

@@ -275,6 +275,63 @@ async fn parallel_ranges_produce_exact_bytes_and_digest() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn progress_events_report_each_real_range_and_its_completion() {
+    let data = Arc::new(sample_bytes(700 * 1024 + 37));
+    let served = data.clone();
+    let server = TestServer::start(move |request, stream, _| {
+        send_range(stream, &request, &served, Some(Duration::from_millis(40)));
+    });
+    let directory = tempfile::tempdir().unwrap();
+    let mut spec = spec_for(&server.url("/segment-progress.bin"), &directory);
+    spec.adaptive = false;
+    let mut handle = spawn_download(spec, RunOptions::default());
+    let mut events = handle.subscribe();
+    let total = data.len() as u64;
+    let observed_partial = Arc::new(AtomicBool::new(false));
+    let observed_partial_clone = Arc::clone(&observed_partial);
+
+    let watcher = tokio::spawn(async move {
+        let mut saw_ranges = false;
+        while let Ok(event) = events.recv().await {
+            let DownloadEvent::Progress { progress } = event else {
+                continue;
+            };
+            assert_eq!(
+                progress.segment_progress.len(),
+                progress.segments,
+                "progress must describe every planned range"
+            );
+            assert_eq!(progress.segment_progress.len(), 4, "fixed plan should keep four ranges");
+            let mut position = 0;
+            let mut done = 0;
+            for range in &progress.segment_progress {
+                assert_eq!(range.start, position, "ranges must be ordered and contiguous");
+                assert!(range.end > range.start, "range must be non-empty");
+                assert!(range.done <= range.end - range.start, "done cannot exceed the range");
+                position = range.end;
+                done += range.done;
+            }
+            assert_eq!(position, total, "ranges must cover the complete file");
+            assert_eq!(done, progress.done, "segment progress must sum to overall progress");
+            saw_ranges = true;
+            if progress.done > 0 {
+                observed_partial_clone.store(true, Ordering::SeqCst);
+            }
+        }
+        assert!(saw_ranges, "download emitted no progress event");
+    });
+
+    let result = timeout(Duration::from_secs(20), handle.wait()).await.expect("download timed out");
+    watcher.await.expect("progress watcher failed");
+    assert!(result.ok, "download failed: {:?}", result.error);
+    assert!(
+        observed_partial.load(Ordering::SeqCst),
+        "expected at least one partial progress update with range detail"
+    );
+    assert_eq!(fs::read(final_path(&directory, "segment-progress.bin")).unwrap(), *data);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn pause_then_legacy_state_resumes_to_the_same_file() {
     let data = Arc::new(sample_bytes(2 * 1024 * 1024 + 333));
     let served = data.clone();
